@@ -1,0 +1,279 @@
+@import "tailwindcss";
+@source not "../docs";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-display: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+
+  /* Centralized Green-Dominant 60-30-10 Tokens */
+  --color-forest-900: #14532D;
+  --color-primary-green: #15803D;
+  --color-emerald-accent: #16A34A;
+  --color-light-green: #DCFCE7;
+  --color-soft-green: #F0FDF4;
+  --color-ink-main: #1F2937;
+  --color-ink-muted: #64748B;
+  --color-line-border: #E2E8F0;
+  --color-status-error: #DC2626;
+  --color-status-warning: #D97706;
+
+  /* Align Tailwind emerald scale cleanly to the official brand greens */
+  --color-emerald-50: #F0FDF4;
+  --color-emerald-100: #DCFCE7;
+  --color-emerald-200: #BBF7D0;
+  --color-emerald-300: #86EFAC;
+  --color-emerald-400: #4ADE80;
+  --color-emerald-500: #16A34A;
+  --color-emerald-600: #16A34A;
+  --color-emerald-700: #15803D;
+  --color-emerald-800: #15803D;
+  --color-emerald-900: #14532D;
+  --color-emerald-950: #14532D;
+}
+
+@layer base {
+  :root {
+    /* Core Brand Tokens */
+    --rf-deep-forest: #14532D;
+    --rf-primary-green: #15803D;
+    --rf-emerald: #16A34A;
+    --rf-light-green: #DCFCE7;
+    --rf-soft-green: #F0FDF4;
+    --rf-surface: #FFFFFF;
+    --rf-text-main: #1F2937;
+    --rf-text-secondary: #64748B;
+    --rf-border: #E2E8F0;
+    --rf-error: #DC2626;
+    --rf-warning: #D97706;
+
+    /* Semantic Surface Variables (Dark-Mode Ready) */
+    --bg-workspace: var(--rf-soft-green);
+    --bg-surface: var(--rf-surface);
+    --bg-sidebar: var(--rf-deep-forest);
+    --border-subtle: var(--rf-border);
+    --skeleton-base: #E2EFE7;
+    --skeleton-highlight: rgba(255, 255, 255, 0.65);
+
+    /* SaaS Animation Tokens */
+    --ease-saas: cubic-bezier(0.16, 1, 0.3, 1);
+    --ease-saas-exit: cubic-bezier(0.4, 0, 1, 1);
+    --duration-fast: 150ms;
+    --duration-base: 200ms;
+    --duration-page: 260ms;
+    --duration-modal: 260ms;
+  }
+
+  .dark {
+    --rf-surface: #0F2016;
+    --rf-text-main: #F0FDF4;
+    --rf-text-secondary: #94A3B8;
+    --rf-border: #1E3A2A;
+    --bg-workspace: #09150E;
+    --bg-surface: #0F2016;
+    --bg-sidebar: #0A1D12;
+    --border-subtle: #1E3A2A;
+    --skeleton-base: #193224;
+    --skeleton-highlight: rgba(220, 252, 231, 0.1);
+  }
+
+  html,
+  body {
+    background-color: var(--bg-workspace);
+    color: var(--rf-text-main);
+    font-family: var(--font-sans);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  .dark body,
+  html.dark {
+    background-color: var(--bg-workspace);
+    color: var(--rf-text-main);
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@keyframes skeleton-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes saas-page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes saas-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes saas-card-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-saas-page {
+  animation: saas-page-enter var(--duration-page) var(--ease-saas) both;
+}
+
+.animate-saas-fade {
+  animation: saas-fade-in var(--duration-base) var(--ease-saas) both;
+}
+
+.animate-saas-card {
+  animation: saas-card-enter var(--duration-base) var(--ease-saas) both;
+}
+
+/* Smooth accordion / expandable row transition using CSS Grid */
+.saas-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--duration-base) var(--ease-saas),
+    opacity var(--duration-fast) ease-out;
+}
+
+.saas-collapse[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.saas-collapse-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.skeleton-surface {
+  position: relative;
+  overflow: hidden;
+  contain: layout paint;
+  background-color: var(--skeleton-base);
+}
+
+@keyframes rf-toast-shrink {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.skeleton-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--skeleton-highlight) 50%,
+    transparent 100%
+  );
+  animation: skeleton-shimmer 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-shimmer::after {
+    animation: none;
+    display: none;
+  }
+
+  .animate-saas-page,
+  .animate-saas-fade,
+  .animate-saas-card {
+    animation: none !important;
+  }
+
+  .saas-collapse {
+    transition: none !important;
+  }
+
+  .rf-toast-timer {
+    animation: none !important;
+  }
+}
+
+/* Subtle SaaS scrollbar styling */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #CBD5E1;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #64748B;
+}
+
+/* Dedicated thermal receipt printing CSS (80mm default, 58mm narrow supported) */
+@page {
+  margin: 3mm;
+}
+
+@media print {
+  html,
+  body {
+    background: #FFFFFF !important;
+    color: #000000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  body > *:not(#rf-print-portal) {
+    display: none !important;
+  }
+
+  #rf-print-portal {
+    display: block !important;
+    width: 80mm !important;
+    margin: 0 auto !important;
+    padding: 0 !important;
+    background: #FFFFFF !important;
+    color: #000000 !important;
+  }
+
+  #rf-print-portal[data-paper="58mm"] {
+    width: 58mm !important;
+  }
+
+  #rf-print-portal * {
+    color: #000000 !important;
+    box-shadow: none !important;
+  }
+}
