@@ -1,3 +1,4 @@
+import { DetailsModal } from '../components/ui/modal';
 import {
   AlertCircle,
   Bot,
@@ -14,7 +15,7 @@ import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { useAsyncQuery } from '../hooks/useAsyncQuery';
 import { useAuth } from '../hooks/useAuth';
-import { usePosStore } from '../hooks/usePosStore';
+import { useAllRecords } from '../hooks/usePosStore';
 import {
   getAuthorizedTopicsForRole,
   getSuggestedQuestionsForRole,
@@ -58,7 +59,7 @@ function createEmptyThread(): ConversationThread {
 }
 
 function getStorageKey(userId?: string, staffRole?: StaffRole): string {
-  return `${STORAGE_PREFIX}:${userId ?? 'anon'}:${staffRole ?? 'Manager'}`;
+  return `${STORAGE_PREFIX}:${userId ?? 'anon'}:${staffRole ?? 'Cashier'}`;
 }
 
 function loadThreads(key: string): ConversationThread[] {
@@ -77,10 +78,10 @@ function loadThreads(key: string): ConversationThread[] {
 }
 
 export default function AiAssistantModule({ onNotify }: AiAssistantModuleProps) {
-  const store = usePosStore();
+  const store = useAllRecords();
   const session = useAuth();
-  const activeRole: StaffRole = session?.role ?? 'Manager';
-  const storageKey = getStorageKey(session?.userId, activeRole);
+  const activeRole: StaffRole = session?.role ?? 'Cashier';
+  const storageKey = getStorageKey(session?.userId, activeRole) + ':' + store.branchId;
 
   const { status, error, isRefetching, refetch } = useAsyncQuery({
     queryKey: `module-ai-assistant-${activeRole}`,
@@ -95,6 +96,8 @@ export default function AiAssistantModule({ onNotify }: AiAssistantModuleProps) 
     const initial = loadThreads(storageKey);
     return { threads: initial, activeThreadId: initial[0]?.id ?? '' };
   });
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [cleared, setCleared] = useState<ConversationThread>();
   const [draft, setDraft] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
@@ -105,6 +108,8 @@ export default function AiAssistantModule({ onNotify }: AiAssistantModuleProps) 
 
   // Reload thread storage when signed-in account changes so sessions never leak across roles
   useEffect(() => {
+    setCleared(undefined);
+    setHistoryOpen(false);
     const loaded = loadThreads(storageKey);
     setThreadState({ threads: loaded, activeThreadId: loaded[0]?.id ?? '' });
     setSendError(null);
@@ -158,6 +163,7 @@ export default function AiAssistantModule({ onNotify }: AiAssistantModuleProps) 
 
   const handleClearActiveConversation = () => {
     if (isSending || !activeThread) return;
+    setCleared(activeThread);
     const now = new Date().toLocaleTimeString('en-US', {
       hour: 'numeric',
       minute: '2-digit',
@@ -281,6 +287,15 @@ export default function AiAssistantModule({ onNotify }: AiAssistantModuleProps) 
       className="flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden"
     >
       <div className="flex flex-1 min-h-0 min-w-0 flex-col gap-4 overflow-hidden lg:grid lg:grid-cols-12 lg:grid-rows-[minmax(0,1fr)]">
+        <DetailsModal open={historyOpen} onClose={() => setHistoryOpen(false)} title="Conversation history">
+          {threads.map(thread => <button type="button" key={thread.id} disabled={isSending}
+            className="block w-full truncate border-b border-slate-100 p-3 text-left text-sm hover:bg-emerald-50"
+            onClick={() => {
+              setThreadState(prev => ({ ...prev, activeThreadId: thread.id }));
+              setSendError(null);
+              setHistoryOpen(false);
+            }}>{thread.title} · {thread.updatedAt}</button>)}
+        </DetailsModal>
         {/* Left 3 cols: Recent Conversations & Role Scope */}
         <aside
           aria-label="Recent assistant conversations"
@@ -364,7 +379,8 @@ export default function AiAssistantModule({ onNotify }: AiAssistantModuleProps) 
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button size="sm" className="lg:hidden" disabled={isSending} onClick={() => setHistoryOpen(true)}>History</Button>
               <Button
                 variant="outline"
                 size="sm"
@@ -383,11 +399,22 @@ export default function AiAssistantModule({ onNotify }: AiAssistantModuleProps) 
                   onClick={handleClearActiveConversation}
                 >
                   <Trash2 className="h-3.5 w-3.5 text-[#64748B]" />
-                  Clear Conversation
+                  Clear<span className="hidden sm:inline"> Conversation</span>
                 </Button>
               )}
             </div>
           </header>
+          {cleared && <div role="status" className="flex items-center justify-between gap-2 bg-slate-50 px-4 py-2 text-sm">
+            Conversation cleared
+            <Button size="sm" disabled={isSending} onClick={() => {
+              const restored = { ...cleared, id: createEmptyThread().id };
+              setThreadState(prev => ({
+                threads: [restored, ...prev.threads.filter(t => t.id !== cleared.id || t.messages.length > 0)].slice(0, 15),
+                activeThreadId: restored.id,
+              }));
+              setCleared(undefined);
+            }}>Undo</Button>
+          </div>}
 
           {/* Large Scrollable Message Area */}
           <div className="min-h-0 flex-1 overflow-y-auto bg-[#F0FDF4]/35 px-5 py-5">

@@ -1,8 +1,8 @@
-import { SALES_SERIES } from '../data/mockData';
+import { periodSales } from './salesMetrics';
 import type { NavItemId } from '../types/dashboard';
 import type { PosStoreState, StaffRole } from '../types/pos';
 import { getActiveDocumentMode } from '../utils/receiptDocument';
-import { formatKg, formatSackEquivalent } from '../utils/unitConversion';
+import { stockSummary, formatKg, formatSackEquivalent } from '../utils/unitConversion';
 import { canAccessNav } from './authService';
 import { buildDashboardOverview } from './posStore';
 
@@ -12,7 +12,7 @@ export interface SuggestedAssistantQuestion {
 }
 
 function fmtMoney(amount: number): string {
-  return `$${amount.toLocaleString('en-US', {
+  return `₱${amount.toLocaleString('en-US', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
@@ -49,7 +49,7 @@ export function getSuggestedQuestionsForRole(
   if (canAccessNav(role, 'inventory')) {
     suggestions.push({
       label: 'Low stock alerts',
-      prompt: 'Which rice or feed products are out of stock or below reorder point?',
+      prompt: 'Which products are out of stock or below reorder point?',
     });
   }
   if (canAccessNav(role, 'sales-history') || canAccessNav(role, 'pos')) {
@@ -61,7 +61,7 @@ export function getSuggestedQuestionsForRole(
   if (canAccessNav(role, 'products')) {
     suggestions.push({
       label: 'Product pricing lookup',
-      prompt: 'List our top active products with retail per-kg and wholesale sack prices.',
+      prompt: 'List our top active products with retail and wholesale prices.',
     });
   }
   if (canAccessNav(role, 'purchases') || canAccessNav(role, 'suppliers')) {
@@ -79,7 +79,7 @@ export function getSuggestedQuestionsForRole(
   if (canAccessNav(role, 'reports')) {
     suggestions.push({
       label: '7-day performance report',
-      prompt: 'How are 7-day revenue, Rice vs Feeds share, and inventory valuation performing?',
+      prompt: 'How are 7-day revenue, category sales mix, and inventory valuation performing?',
     });
   }
 
@@ -106,7 +106,7 @@ function requireAccess(role: StaffRole, ...navs: NavItemId[]): boolean {
 export function buildAssistantReply(
   query: string,
   store: PosStoreState,
-  role: StaffRole = 'Manager'
+  role: StaffRole = 'Owner'
 ): string {
   const q = query.trim().toLowerCase();
   if (!q) {
@@ -115,14 +115,14 @@ export function buildAssistantReply(
 
   // Specific product lookup (if user names a SKU, barcode, or product name)
   const matchedProduct = store.products.find(
-    (p) =>
+    (p) => !p.archivedAt && (
       p.name.toLowerCase().includes(q) ||
       p.sku.toLowerCase().includes(q) ||
       p.barcode.toLowerCase().includes(q) ||
       q
         .split(/\s+/)
         .filter((token) => token.length >= 4)
-        .some((token) => p.name.toLowerCase().includes(token))
+        .some((token) => p.name.toLowerCase().includes(token)))
   );
 
   // 1. Unsupported external AI / direct record mutation check
@@ -140,7 +140,7 @@ export function buildAssistantReply(
       'weather',
     ])
   ) {
-    return `That capability is not supported in this workspace. I operate read-only using your live authorized Rice & Feeds POS store data (${getAuthorizedTopicsForRole(role).join(', ')}) and cannot run external web requests, predictive external AI models, or modify records directly.`;
+    return `That capability is not supported in this workspace. I operate read-only using your live authorized Retail POS store data (${getAuthorizedTopicsForRole(role).join(', ')}) and cannot run external web requests, predictive external AI models, or modify records directly.`;
   }
 
   // 2. Inventory & Low-Stock Products
@@ -171,18 +171,17 @@ export function buildAssistantReply(
           : matchedProduct.stockKg <= matchedProduct.reorderPointKg
           ? 'Low Stock'
           : 'Healthy';
-      return `${matchedProduct.name} (${matchedProduct.sku}) — Inventory Status: ${status}\n• Available: ${formatKg(matchedProduct.stockKg)} (~${sacks})\n• Reorder Threshold: ${formatKg(matchedProduct.reorderPointKg)}\n• Bin Location: ${matchedProduct.warehouseBin}`;
+      return `${matchedProduct.name} (${matchedProduct.sku}) — Inventory Status: ${status}\n• Available: ${formatKg(matchedProduct.stockKg, matchedProduct.retailUnit)} (~${sacks})\n• Reorder Threshold: ${formatKg(matchedProduct.reorderPointKg, matchedProduct.retailUnit)}\n• Bin Location: ${matchedProduct.warehouseBin}`;
     }
 
-    const activeProducts = store.products.filter((p) => p.active);
+    const activeProducts = store.products.filter((p) => p.active && !p.archivedAt);
     const outItems = activeProducts.filter((p) => p.stockKg <= 0);
     const lowItems = activeProducts.filter(
       (p) => p.stockKg > 0 && p.stockKg <= p.reorderPointKg
     );
-    const totalKg = activeProducts.reduce((s, p) => s + p.stockKg, 0);
 
     const lines: string[] = [
-      `Warehouse Stock Summary (${activeProducts.length} active SKUs · ${formatKg(totalKg)} total):`,
+      `Warehouse Stock Summary (${activeProducts.length} active SKUs · ${stockSummary(activeProducts)} total):`,
     ];
 
     if (outItems.length > 0) {
@@ -200,7 +199,7 @@ export function buildAssistantReply(
         `• Low / at reorder (${lowItems.length}): ${lowItems
           .map(
             (p) =>
-              `${p.name} — ${formatKg(p.stockKg)} (reorder <= ${formatKg(p.reorderPointKg)})`
+              `${p.name} — ${formatKg(p.stockKg, p.retailUnit)} (reorder <= ${formatKg(p.reorderPointKg, p.retailUnit)})`
           )
           .join('; ')}`
       );
@@ -211,7 +210,7 @@ export function buildAssistantReply(
     if (store.stockMovements.length > 0) {
       const latest = store.stockMovements[0];
       lines.push(
-        `• Latest movement: ${latest.productName} (${latest.quantityDelta >= 0 ? '+' : ''}${formatKg(latest.quantityDelta)}) — ${latest.reason}`
+        `• Latest movement: ${latest.productName} (${latest.quantityDelta >= 0 ? '+' : ''}${formatKg(latest.quantityDelta, latest.unit)}) — ${latest.reason}`
       );
     }
 
@@ -227,7 +226,7 @@ export function buildAssistantReply(
     }
 
     const openPOs = store.purchaseOrders.filter((po) => po.status !== 'Received');
-    const activeSuppliers = store.suppliers.filter((s) => s.status === 'Active');
+    const activeSuppliers = store.suppliers.filter((s) => s.status === 'Active' && !s.archivedAt);
     const lines: string[] = [
       `Purchases & Suppliers Overview (${store.purchaseOrders.length} POs · ${activeSuppliers.length} active suppliers):`,
     ];
@@ -261,14 +260,15 @@ export function buildAssistantReply(
       return restrictedMessage(role, 'Customers');
     }
 
-    const withCredit = store.customers.filter((c) => c.creditBalance > 0);
+    const customers = store.customers.filter(c => !c.archivedAt);
+    const withCredit = customers.filter((c) => c.creditBalance > 0);
     const totalCredit = withCredit.reduce((s, c) => s + c.creditBalance, 0);
-    const topCustomer = [...store.customers].sort(
+    const topCustomer = [...customers].sort(
       (a, b) => b.totalSpent - a.totalSpent
     )[0];
 
     const lines: string[] = [
-      `Customer Accounts (${store.customers.length} total · Open credit ${fmtMoney(totalCredit)}):`,
+      `Customer Accounts (${customers.length} total · Open credit ${fmtMoney(totalCredit)}):`,
     ];
 
     if (withCredit.length === 0) {
@@ -302,7 +302,7 @@ export function buildAssistantReply(
       '30-day',
       'trend',
       'target',
-      'rice vs feed',
+      'category sales',
     ])
   ) {
     if (!requireAccess(role, 'reports')) {
@@ -310,7 +310,7 @@ export function buildAssistantReply(
     }
 
     const overview = buildDashboardOverview(store);
-    const weekSeries = SALES_SERIES['7d'];
+    const weekSeries = periodSales(store, '7d').series;
     const weekRevenue = weekSeries.reduce((s, d) => s + d.totalSales, 0);
     const weekTx = weekSeries.reduce((s, d) => s + d.transactions, 0);
     const inventoryValuation = store.products.reduce(
@@ -322,7 +322,7 @@ export function buildAssistantReply(
         ? Math.min(
             999,
             Math.round(
-              (parseFloat(overview.kpis[0].value.replace(/[^0-9.]/g, '')) /
+              (overview.todaySales /
                 store.settings.dailySalesTarget) *
                 100
             )
@@ -338,7 +338,7 @@ export function buildAssistantReply(
 
     return [
       `Business Performance & Reports Summary:`,
-      `• Today's Sales: ${overview.kpis[0]?.value ?? '$0.00'} (${targetPct}% of ${fmtMoney(store.settings.dailySalesTarget)} daily target)`,
+      `• Today's Sales: ${overview.kpis[0]?.value ?? '₱0.00'} (${targetPct}% of ${fmtMoney(store.settings.dailySalesTarget)} daily target)`,
       `• 7-Day Trend Revenue: ${fmtMoney(weekRevenue)} across ${weekTx.toLocaleString('en-US')} transactions`,
       `• Category Mix: ${categoryLines}`,
       `• Estimated Wholesale Stock Valuation: ${fmtMoney(inventoryValuation)}`,
@@ -381,7 +381,7 @@ export function buildAssistantReply(
 
     const lines: string[] = [
       `Sales & Revenue Summary:`,
-      `• Today's Revenue KPI: ${overview.kpis[0]?.value ?? '$0.00'}`,
+      `• Today's Revenue KPI: ${overview.kpis[0]?.value ?? '₱0.00'}`,
       `• Active Register Records: ${activeTx.length} (${pendingTx.length} pending settlement)`,
     ];
 
@@ -405,7 +405,7 @@ export function buildAssistantReply(
   // 8. Product Catalog & Pricing (general or matched item)
   if (
     matchedProduct ||
-    hasAny(q, ['product', 'price', 'rice', 'feed', 'sku', 'wholesale', 'retail', 'catalog'])
+    hasAny(q, ['product', 'price', 'rice', 'grocery', 'sku', 'wholesale', 'retail', 'catalog'])
   ) {
     if (!requireAccess(role, 'products')) {
       return restrictedMessage(role, 'Product Catalog');
@@ -420,24 +420,23 @@ export function buildAssistantReply(
       return [
         `${matchedProduct.name} (${matchedProduct.sku} · Barcode ${matchedProduct.barcode}):`,
         `• Category: ${matchedProduct.category} · Status: ${matchedProduct.active ? 'Active' : 'Inactive'}`,
-        `• Retail Price: ${fmtMoney(matchedProduct.retailPrice)} / ${matchedProduct.retailUnit} (0.5 kg increments supported)`,
-        `• Wholesale Price: ${fmtMoney(matchedProduct.wholesalePrice)} / ${matchedProduct.wholesaleUnit} (${matchedProduct.sackWeightKg} kg capacity)`,
-        `• Stock On Hand: ${formatKg(matchedProduct.stockKg)} (~${sacks})`,
+        `• Retail Price: ${fmtMoney(matchedProduct.retailPrice)} / ${matchedProduct.retailUnit}`,
+        `• Wholesale Price: ${fmtMoney(matchedProduct.wholesalePrice)} / ${matchedProduct.wholesaleUnit} (${matchedProduct.sackWeightKg} ${matchedProduct.retailUnit} capacity)`,
+        `• Stock On Hand: ${formatKg(matchedProduct.stockKg, matchedProduct.retailUnit)} (~${sacks})`,
       ].join('\n');
     }
 
-    const active = store.products.filter((p) => p.active);
-    const riceCount = active.filter((p) => p.category === 'Rice').length;
-    const feedCount = active.filter((p) => p.category === 'Feeds').length;
+    const active = store.products.filter((p) => p.active && !p.archivedAt);
+    const categoryCount = new Set(active.map(p => p.category)).size;
     const sampleList = active
       .slice(0, 5)
       .map(
         (p) =>
-          `• ${p.name} (${p.sku}): Retail ${fmtMoney(p.retailPrice)}/${p.retailUnit} · Wholesale ${fmtMoney(p.wholesalePrice)}/${p.wholesaleUnit} (${p.sackWeightKg} kg)`
+          `• ${p.name} (${p.sku}): Retail ${fmtMoney(p.retailPrice)}/${p.retailUnit} · Wholesale ${fmtMoney(p.wholesalePrice)}/${p.wholesaleUnit} (${p.sackWeightKg} ${p.retailUnit})`
       );
 
     return [
-      `Product Catalog (${active.length} active SKUs: ${riceCount} Rice, ${feedCount} Feeds):`,
+      `Product Catalog (${active.length} active SKUs across ${categoryCount} categories):`,
       ...sampleList,
     ].join('\n');
   }

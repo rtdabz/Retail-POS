@@ -1,7 +1,7 @@
 import { MessageCircle, Send, Sparkles, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../../hooks/useAuth';
-import { usePosStore } from '../../hooks/usePosStore';
+import { useAllRecords } from '../../hooks/usePosStore';
 import { buildAssistantReply } from '../../services/assistantService';
 
 interface ChatMessage {
@@ -29,9 +29,9 @@ function currentTimeStamp(): string {
  * Maintains independent conversation state and is excluded from thermal printouts.
  */
 export function SupportChatBubble() {
-  const store = usePosStore();
+  const store = useAllRecords();
   const session = useAuth();
-  const activeRole = session?.role ?? 'Manager';
+  const activeRole = session?.role ?? 'Cashier';
   const [open, setOpen] = useState(false);
   const [hasUnread, setHasUnread] = useState(true);
   const [draft, setDraft] = useState('');

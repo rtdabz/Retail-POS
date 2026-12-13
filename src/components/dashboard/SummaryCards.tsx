@@ -3,7 +3,7 @@ import {
   ArrowDownRight,
   ArrowUpRight,
   Boxes,
-  DollarSign,
+  PhilippinePeso,
   ReceiptText,
 } from 'lucide-react';
 import type { ComponentType } from 'react';
@@ -14,7 +14,7 @@ interface SummaryCardsProps {
 }
 
 const KPI_ICONS: Record<string, ComponentType<{ className?: string }>> = {
-  'today-sales': DollarSign,
+  'today-sales': PhilippinePeso,
   'total-transactions': ReceiptText,
   'products-in-stock': Boxes,
   'low-stock-items': AlertTriangle,
@@ -24,7 +24,7 @@ export function SummaryCards({ metrics }: SummaryCardsProps) {
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
       {metrics.map((metric, idx) => {
-        const Icon = KPI_ICONS[metric.id] ?? DollarSign;
+        const Icon = KPI_ICONS[metric.id] ?? PhilippinePeso;
         const isWarning = metric.tone === 'amber';
         const isEmerald = metric.tone === 'emerald';
 
@@ -49,7 +49,7 @@ export function SummaryCards({ metrics }: SummaryCardsProps) {
               </span>
             </div>
 
-            <div className="mt-2.5 flex items-baseline justify-between gap-2">
+            <div className="mt-2.5 flex flex-wrap items-baseline justify-between gap-2">
               <span className="text-2xl font-semibold tracking-[-0.025em] text-[#1F2937] tabular-nums">
                 {metric.value}
               </span>
@@ -68,7 +68,7 @@ export function SummaryCards({ metrics }: SummaryCardsProps) {
               </span>
             </div>
 
-            <p className="mt-2 truncate border-t border-[#E2E8F0]/80 pt-2 text-[11.5px] text-[#64748B] tabular-nums">
+            <p className="mt-2 border-t border-[#E2E8F0]/80 pt-2 text-[11.5px] text-[#64748B] tabular-nums">
               {metric.sublabel}
             </p>
           </div>

@@ -1,0 +1,42 @@
+# Branch management
+
+## Deployment
+
+One SQLite database represents one business. The API remains restricted to the local machine. Separate Electron installations have independent databases and do not synchronize. Run one API instance against a store and close older versions before upgrading.
+
+### Upgrading to schema 2
+
+The first API startup against an existing version-zero or version-one business creates and checks a `backup-before-inventory-<timestamp>.sqlite` snapshot in the data directory. Ensure the directory has space for the snapshot and migration. Keep backups private because they contain customer records and credentials.
+
+The API runs a versioned SQLite migration in a single immediate transaction. It copies the shared catalog once, checks each branch/product balance, verifies operational records and movement history, and checks foreign keys before commit. Duplicate SKUs or barcodes, orphan stock, negative quantities or unsupported precision stop the upgrade. Review the original records if that happens. The migration never renumbers or merges products.
+
+- Version zero and browser imports move stock to Main. A transaction, purchase order, shift or movement without an established matching branch goes into the owner-only unassigned history export. Legacy audit entries with no branch are included there too. These records cannot be refunded, received or settled from a guessed location. Resolve outstanding unassigned work against original records before posting any related adjustment.
+- Version one preserves the existing branches, stored branch IDs, quantities, thresholds, bins, receipts and transfers. Earlier versions may already have assigned legacy history to Main. Compare against pre-branch backups if attribution is disputed. The upgrade cannot reconstruct missing provenance.
+- New locations start without products. **Add Product** creates a SKU only in the current branch. To reuse a SKU, switch to the destination branch as Owner and choose **Products > Add from catalog**. The assigned SKU starts at zero with the branch reorder threshold. Receiving a transfer assigns only the delivered SKUs. Dispatch alone does not assign them. Existing branch assignments are preserved.
+
+Before reopening checkout, compare **Reports ? Branch inventory** against the original per-location quantities, verify in-transit transfers and check the unassigned history export. After restarting, repeat the check. A schema-two database skips the upgrade on subsequent launches.
+
+Use `npm run recover -- <snapshot> <new-directory>` with a fresh directory to recover a snapshot. Set POS_DATA_DIR to that directory before starting the register. Restoring a pre-upgrade snapshot excludes subsequent sales. Older clients cannot read the upgraded schema. If transactions have been posted since the upgrade, preserve both databases and reconcile later activity before switching. Starting the current release on a recovered pre-upgrade copy runs the migration again.
+
+## Owner workflow
+
+1. Open **Settings → Branches**. Edit the original location to fill any missing address or contact details.
+2. Choose how to set up the location and manager.
+   - **Create both together.** Under **New branch**, choose **Branch contact > Create new manager**. Enter the manager's name, email and password. Keep **Active branch** checked and choose **Create branch and manager**. The manager gets POS and management access only at this location. Both records save together. For an existing account, select its name instead. Changing a contact preserves other employees' access.
+   - **Branch first.** Choose **New branch**, fill in the details and leave the Owner as branch contact. Employee access is optional. Save, then open **Staff & permissions** and choose **Add staff** or **Edit access**. Select **Branch Manager** and check the new location.
+   - **Manager first.** In **Staff & permissions**, choose **Add staff**, select **Branch Manager** and check **Assign later for a new branch**. The account cannot sign in yet. In **Branches**, create the location and select that manager as **Branch contact**. Saving also assigns the manager to that branch.
+   - **Existing manager.** Select them directly as branch contact or select their name in the **Employee access** dropdown. Selecting a different contact leaves existing assignments intact. Review other locations in **Edit access**. New staff use the branch register. Close the current shift before switching drawer operators.
+3. Switch using the Active branch selector beside Inventory search (Stock Lookup for cashiers) or a branch card. The card for the current location links to sales and inventory. Configure the location's register, receipts, tax and invoice registration in Settings. The management code is independent of the BIR branch code.
+4. To move stock, open the source location and select **Transfer stock**. Enter quantities in retail units. Dispatch deducts stock immediately. Switch to the destination and confirm full delivery only after counting the goods. An in-transit shipment cannot be partially received or cancelled. Check history before starting another shipment after an interrupted request.
+5. Close open shifts and receive outstanding shipments before deactivation. Keep one active branch. Owners can still open inactive locations for historical reports and reactivate them through Edit.
+6. In **Sales history**, select **Issue Refund** and enter returned quantities in the original selling units. The default returns the entire remaining sale. A partial return reduces the outstanding amount proportionally, including the original discount and tax. The final reversal absorbs rounding differences. **Void sale** reverses the remaining balance once. Cashiers need owner approval and can only reverse their own receipts. Original receipt lines remain available for reprinting.
+7. Open **Reports ? Branch inventory** as owner. The report includes inactive branches and archived products. Its totals show stock physically on hand across the business. Dispatched goods appear separately in transit until delivery. Filtering a location changes the displayed columns only. Export CSV for the comparison or use the existing Excel report for the active branch.
+
+## Data boundaries
+
+- Owners manage all branches. Branch Managers can adjust stock, manage local Cashier access and view branch reports. Both transfer endpoints must be assigned to the manager. Cashiers see only their own receipts. See [access review and rollout](rbac.md).
+- Business name, product definitions, prices, product availability, suppliers, staff and credentials are shared. Catalog edits and archives affect all locations carrying the product.
+- Each branch holds its own quantities, bin locations, reorder thresholds, customers, credit, sales, refunds, purchases, movements, drawer shifts and operational settings. New branches start with no assigned SKUs. Receipt numbers can repeat between branches, so identify a receipt by location as well as number.
+- SQLite stores one catalog record per product in `products`, with unique indexed SKU and barcode. The composite key in `branch_inventories` enforces one balance per assigned branch and product. An absent balance means the SKU is unassigned, even when another location stocks it. Quantities are integer hundredths of the retail unit. Branch snapshots retain sales, orders and shifts. `stock_movements` stores history and `transfer_lines` stores shipment items. Branch switching rotates the session binding. An outdated tab must reload before posting. Writes use the existing business-wide version check and transaction. Concurrent edits can require a refresh even when made at another location.
+- For stock-changing actions on `POST /api/pos`, send a unique top-level `requestId` and keep it for retries. The register retains a pending key in session storage while awaiting a response. Check history after an uncertain result before changing the payload, starting another session or retrying from a different device. The API records the actor, branch, request fingerprint and result in `inventory_operations`. A matching retry returns the recorded result. A different actor, location or payload cannot reuse that key.
+- Run `npm test` and `npm run build` to check changes. The access suite uses temporary SQLite files and verifies migration, assignment changes, stale sessions, stock transfers, receipt ownership, purchasing and deactivation.

@@ -1,3 +1,5 @@
+import { useAuth } from '../../../hooks/useAuth';
+import { canAccessNav } from '../../../services/authService';
 import {
   AlertOctagon,
   AlertTriangle,
@@ -25,13 +27,15 @@ const FILTER_OPTIONS: { id: AttentionFilter; label: string }[] = [
 ];
 
 interface AttentionsTabProps {
+  initialFilter?: AttentionFilter;
   data: DashboardOverviewPayload;
-  onNavigate: (id: NavItemId) => void;
+  onNavigate: (id: NavItemId, sku?: string) => void;
 }
 
-export function AttentionsTab({ data, onNavigate }: AttentionsTabProps) {
+export function AttentionsTab({ data, onNavigate, initialFilter }: AttentionsTabProps) {
   const store = usePosStore();
-  const [filter, setFilter] = useState<AttentionFilter>('All');
+  const role = useAuth()?.role ?? 'Cashier';
+  const [filter, setFilter] = useState<AttentionFilter>(initialFilter ?? 'All');
 
   const showStockPanel = filter === 'All' || filter === 'Out of Stock' || filter === 'Low Stock';
   const showWarningsPanel = filter === 'All' || filter === 'Warnings';
@@ -42,7 +46,7 @@ export function AttentionsTab({ data, onNavigate }: AttentionsTabProps) {
   const criticalLowCount = data.lowStockAlerts.filter((i) => i.severity === 'Critical').length;
   const standardLowCount = data.lowStockAlerts.length - criticalLowCount;
   const outCount = data.outOfStockItems.length;
-  const totalSkus = store.products.length;
+  const totalSkus = store.products.filter(p => p.active).length;
   const healthyCount = Math.max(0, totalSkus - outCount - data.lowStockAlerts.length);
 
   return (
@@ -145,10 +149,10 @@ export function AttentionsTab({ data, onNavigate }: AttentionsTabProps) {
             Open Inventory
             <ArrowUpRight className="h-3.5 w-3.5" />
           </Button>
-          <Button variant="primary" size="sm" onClick={() => onNavigate('purchases')}>
+          {canAccessNav(role, 'purchases') && <Button variant="primary" size="sm" onClick={() => onNavigate('purchases')}>
             <PackageCheck className="h-3.5 w-3.5" />
             Create Purchase Order
-          </Button>
+          </Button>}
         </div>
       </div>
 
@@ -187,7 +191,8 @@ export function AttentionsTab({ data, onNavigate }: AttentionsTabProps) {
                             <AlertOctagon className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
                             <div className="min-w-0">
                               <div className="truncate text-[13px] font-semibold text-zinc-900">
-                                {item.name}
+                                <button type="button" className="text-emerald-800 hover:underline"
+                                  onClick={() => onNavigate('inventory', item.sku)}>{item.name}</button>
                               </div>
                               <div className="mt-0.5 text-[11px] text-zinc-500">
                                 {item.sku} · {item.supplier} · Last sold {item.lastSold}
@@ -227,7 +232,8 @@ export function AttentionsTab({ data, onNavigate }: AttentionsTabProps) {
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
                               <div className="truncate text-[13px] font-medium text-zinc-900">
-                                {item.name}
+                                <button type="button" className="text-emerald-800 hover:underline"
+                                  onClick={() => onNavigate('inventory', item.sku)}>{item.name}</button>
                               </div>
                               <div className="mt-0.5 text-[11px] text-zinc-500">
                                 {item.sku} · {item.supplier}
@@ -308,14 +314,14 @@ export function AttentionsTab({ data, onNavigate }: AttentionsTabProps) {
 
                     <div className="flex items-center justify-between pl-8 text-[11px]">
                       <span className="text-zinc-400">{warning.time}</span>
-                      <button
+                      {canAccessNav(role, warning.targetNav) && <button
                         type="button"
                         onClick={() => onNavigate(warning.targetNav)}
                         className="inline-flex items-center gap-1 font-medium text-emerald-700 hover:text-emerald-800 cursor-pointer"
                       >
                         {warning.actionLabel}
                         <ArrowUpRight className="h-3 w-3" />
-                      </button>
+                      </button>}
                     </div>
                   </div>
                 ))}

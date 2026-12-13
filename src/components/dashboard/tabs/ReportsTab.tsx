@@ -1,5 +1,7 @@
+import { stockSummary } from '../../../utils/unitConversion';
+import { periodSales } from '../../../services/salesMetrics';
 import { ArrowUpRight } from 'lucide-react';
-import { usePosStore } from '../../../hooks/usePosStore';
+import { useAllRecords } from '../../../hooks/usePosStore';
 import type { DashboardOverviewPayload } from '../../../services/dashboardService';
 import type { NavItemId } from '../../../types/dashboard';
 import {
@@ -26,16 +28,17 @@ interface ReportsTabProps {
 }
 
 export function ReportsTab({ data, onNavigate }: ReportsTabProps) {
-  const store = usePosStore();
-  const todaySalesNumeric = Number(data.kpis[0]?.value.replace(/[$,]/g, '') ?? 0);
+  const store = useAllRecords();
+  const todaySalesNumeric = data.todaySales;
+  const month = periodSales(store, '30d').completed;
   const inventoryValue = store.products.reduce(
     (s, p) => s + (p.stockKg / (p.sackWeightKg || 1)) * p.wholesalePrice,
     0
   );
-  const totalStockUnits = store.products.reduce((s, p) => s + p.stockKg, 0);
-  const healthySkus = store.products.filter((p) => p.stockKg > p.reorderPointKg).length;
+  const activeProducts = store.products.filter(p => p.active && !p.archivedAt);
+  const healthySkus = activeProducts.filter((p) => p.stockKg > p.reorderPointKg).length;
   const healthyRatio =
-    store.products.length > 0 ? (healthySkus / store.products.length) * 100 : 100;
+    activeProducts.length > 0 ? (healthySkus / activeProducts.length) * 100 : 100;
 
   const donutData = data.categoryReport.map((cat, idx) => ({
     name: cat.category.split(' (')[0],
@@ -55,9 +58,7 @@ export function ReportsTab({ data, onNavigate }: ReportsTabProps) {
     label: cat.category,
     value: cat.sharePercent,
     max: 100,
-    supportingText: `${cat.skus} SKUs · ${cat.stockUnits.toLocaleString('en-US', {
-      maximumFractionDigits: 2,
-    })} kg`,
+    supportingText: `${cat.skus} SKUs · ${cat.stockSummary}`,
     showPercent: true,
     tone: (idx === 0 ? 'brand' : idx === 1 ? 'success' : 'neutral') as
       | 'brand'
@@ -78,10 +79,10 @@ export function ReportsTab({ data, onNavigate }: ReportsTabProps) {
         <div className="rounded-xl border border-zinc-200/85 bg-white p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
           <div className="text-xs font-medium text-zinc-500">30-Day Gross Revenue</div>
           <div className="mt-2 text-2xl font-semibold tracking-tight text-zinc-900 tabular-nums">
-            $113,323.50
+            {formatCurrency(month.reduce((sum, tx) => sum + tx.amount, 0))}
           </div>
           <div className="mt-1.5 text-[11.5px] text-zinc-500 tabular-nums">
-            3,329 completed receipts
+            {month.length} completed receipts
           </div>
         </div>
 
@@ -91,7 +92,7 @@ export function ReportsTab({ data, onNavigate }: ReportsTabProps) {
             {formatCurrency(inventoryValue)}
           </div>
           <div className="mt-1.5 text-[11.5px] text-zinc-500 tabular-nums">
-            {totalStockUnits.toLocaleString()} units across {store.products.length} SKUs
+            {stockSummary(store.products)} across {store.products.length} SKUs
           </div>
         </div>
 
@@ -109,7 +110,7 @@ export function ReportsTab({ data, onNavigate }: ReportsTabProps) {
             size="md"
             tone={healthyRatio >= 80 ? 'brand' : 'warning'}
             label="Stock Health Coverage"
-            sublabel={`${healthySkus} of ${store.products.length} SKUs healthy`}
+            sublabel={`${healthySkus} of ${activeProducts.length} active SKUs healthy`}
           />
           <Badge variant={healthyRatio >= 80 ? 'success' : 'warning'}>
             {healthyRatio >= 80 ? 'Healthy' : 'Attention'}
@@ -122,7 +123,7 @@ export function ReportsTab({ data, onNavigate }: ReportsTabProps) {
         <div className="xl:col-span-6">
           <ChartContainer
             title="Category Revenue Distribution"
-            description="Today's sales contribution across rice and feeds"
+            description="Today's sales contribution by product category"
             height={210}
             headerAction={
               <Button size="sm" variant="ghost" onClick={() => onNavigate('reports')}>
@@ -134,8 +135,8 @@ export function ReportsTab({ data, onNavigate }: ReportsTabProps) {
             <DonutChart
               data={donutData}
               height={200}
-              centerValue={formatCurrency(4865.5, 0)}
-              centerLabel="Gross Today"
+              centerValue={formatCurrency(donutData.reduce((sum, item) => sum + item.value, 0), 0)}
+              centerLabel="Before VAT"
               valueFormatter={(v) => formatCurrency(v)}
             />
           </ChartContainer>
@@ -144,7 +145,7 @@ export function ReportsTab({ data, onNavigate }: ReportsTabProps) {
         <div className="xl:col-span-6">
           <ChartContainer
             title="Transaction & Payment Breakdown"
-            description="Settlement amount vs. receipt volume across 142 sales"
+            description="Paid receipts by payment method today"
             height={210}
             legend={
               <ChartLegend
@@ -202,7 +203,7 @@ export function ReportsTab({ data, onNavigate }: ReportsTabProps) {
         <div className="xl:col-span-7">
           <ChartContainer
             title="Top Product Revenue Comparison"
-            description="Daily revenue across top-moving rice and feeds SKUs"
+            description="Daily revenue across top-selling products"
             height={220}
             headerAction={
               <Button size="sm" variant="ghost" onClick={() => onNavigate('products')}>

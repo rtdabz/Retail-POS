@@ -1,13 +1,15 @@
-import { useState, type ReactNode } from 'react';
+import { useAuth } from '../../hooks/useAuth';
+import { sections } from '../../services/authService';
+import { NAV_ITEMS } from '../../data/mockData';
+import { useEffect, useState, type ReactNode } from 'react';
 import type { NavItemId, NotificationItem } from '../../types/dashboard';
 import { PageTransition } from '../ui/PageTransition';
 import { Header } from './Header';
 import { Sidebar } from './Sidebar';
-import { SupportChatBubble } from './SupportChatBubble';
 
 interface AppShellProps {
   activeNav: NavItemId;
-  onSelectNav: (id: NavItemId) => void;
+  onSelectNav: (id: NavItemId, sku?: string) => void;
   notifications: NotificationItem[];
   onMarkAllRead: () => void;
   onLogout: () => void;
@@ -22,7 +24,16 @@ export function AppShell({
   onLogout,
   children,
 }: AppShellProps) {
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const owner = useAuth()?.role === 'Owner';
+  const parent = sections[activeNav] ?? activeNav;
+  const child = Object.entries(sections).find(([,id]) => id === parent)?.[0] as NavItemId | undefined;
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => window.innerWidth < 1280);
+  useEffect(() => {
+    const narrow = window.matchMedia('(max-width: 1279px)');
+    const update = () => setSidebarCollapsed(narrow.matches);
+    narrow.addEventListener('change', update);
+    return () => narrow.removeEventListener('change', update);
+  }, []);
   const isFixedViewport = activeNav === 'pos' || activeNav === 'ai-assistant';
 
   return (
@@ -33,7 +44,10 @@ export function AppShell({
     >
       <Sidebar
         activeNav={activeNav}
-        onSelectNav={onSelectNav}
+        onSelectNav={id => {
+          if (window.innerWidth < 1280) setSidebarCollapsed(true);
+          onSelectNav(id);
+        }}
         collapsed={sidebarCollapsed}
         onToggleCollapse={() => setSidebarCollapsed((prev) => !prev)}
         onLogout={onLogout}
@@ -42,7 +56,7 @@ export function AppShell({
       <div
         className={`flex flex-col transition-[padding-left] duration-200 ease-out ${
           isFixedViewport ? 'h-full min-h-0 min-w-0 overflow-hidden' : 'min-h-screen'
-        } ${sidebarCollapsed ? 'pl-[68px]' : 'pl-[244px]'}`}
+        } ${sidebarCollapsed ? 'pl-[68px]' : 'pl-[68px] xl:pl-[244px]'}`}
       >
         <Header
           activeNav={activeNav}
@@ -55,8 +69,8 @@ export function AppShell({
         <main
           className={
             isFixedViewport
-              ? 'flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden px-6 py-4'
-              : 'flex-1 px-6 py-5'
+              ? 'flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden px-2 py-2 sm:px-4 sm:py-3'
+              : 'flex-1 px-3 py-5 sm:px-6'
           }
         >
           <div
@@ -66,6 +80,14 @@ export function AppShell({
                 : 'mx-auto max-w-[1440px]'
             }
           >
+            {owner && child && activeNav !== 'add-product' && activeNav !== 'edit-product' && <nav aria-label="Section" className="mb-4 flex flex-wrap gap-1 border-b border-slate-200">
+              {[parent, child, ...(parent === 'settings' ? ['branches' as const] : [])].map(id => (
+                <button key={id} onClick={() => onSelectNav(id)} aria-current={id === activeNav ? 'page' : undefined}
+                  className={`border-b-2 px-4 py-3 text-sm font-medium ${id === activeNav ? 'border-emerald-800 text-emerald-900' : 'border-transparent text-slate-600 hover:bg-white'}`}>
+                  {id === 'users' ? 'Staff & permissions' : NAV_ITEMS.find(item => item.id === id)?.label}
+                </button>
+              ))}
+            </nav>}
             <PageTransition
               transitionKey={activeNav}
               className={
@@ -80,7 +102,6 @@ export function AppShell({
         </main>
       </div>
 
-      <SupportChatBubble />
     </div>
   );
 }

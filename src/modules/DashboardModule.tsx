@@ -4,7 +4,7 @@ import type { NavItemId } from '../types/dashboard';
 export default function DashboardModule({
   onNavigate,
 }: {
-  onNavigate: (id: NavItemId) => void;
+  onNavigate: (id: NavItemId, sku?: string) => void;
 }) {
   return <OverviewDashboard onNavigate={onNavigate} />;
 }

@@ -62,6 +62,7 @@ export function FormModal({
   bodyClassName = 'space-y-4',
   children,
 }: FormModalProps) {
+  const [serverError, setServerError] = useState('');
   const [pendingSubmit, setPendingSubmit] = useState(false);
   const mountedRef = useRef(true);
 
@@ -74,6 +75,7 @@ export function FormModal({
 
   useEffect(() => {
     if (!open) {
+      setServerError('');
       setPendingSubmit(false);
     }
   }, [open]);
@@ -85,11 +87,14 @@ export function FormModal({
     if (busy || submitDisabled) return;
 
     try {
+      setServerError('');
       const result = onSubmit(e);
       if (result && typeof (result as Promise<void>).then === 'function') {
         setPendingSubmit(true);
         await result;
       }
+    } catch (err) {
+      setServerError(err instanceof Error ? err.message : 'Could not save changes.');
     } finally {
       if (mountedRef.current) {
         setPendingSubmit(false);
@@ -124,12 +129,12 @@ export function FormModal({
       >
         <ModalBody className={bodyClassName}>
           {children}
-          {error && (
+          {(serverError || error) && (
             <div
               role="alert"
               className="rounded-lg border border-[#DC2626]/30 bg-red-50 px-3 py-2 text-xs font-medium text-[#DC2626]"
             >
-              {error}
+              {serverError || error}
             </div>
           )}
         </ModalBody>

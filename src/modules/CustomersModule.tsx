@@ -1,3 +1,6 @@
+import { useRecordArchive } from '../components/ui/useRecordArchive';
+import { EmptyRecords } from '../components/ui/EmptyRecords';
+import { useAuth } from '../hooks/useAuth';
 import { Plus } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { formatCurrency } from '../components/analytics';
@@ -38,6 +41,7 @@ function getInitials(name: string): string {
 
 export default function CustomersModule({ onNotify }: CustomersModuleProps) {
   const store = usePosStore();
+  const owner = useAuth()?.role === 'Owner';
 
   const { status, error, isRefetching, refetch } = useAsyncQuery({
     queryKey: 'module-customers',
@@ -57,8 +61,13 @@ export default function CustomersModule({ onNotify }: CustomersModuleProps) {
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [address, setAddress] = useState('');
-  const [creditLimit, setCreditLimit] = useState('1500');
+  const [creditLimit, setCreditLimit] = useState('0');
   const [formError, setFormError] = useState<string | null>(null);
+
+  const { archiveMenu, archiveAction } = useRecordArchive('customers', message => {
+    setSearch(''); setPage(1); setTypeFilter('All');
+    onNotify?.(message);
+  });
 
   const filteredCustomers = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -79,7 +88,7 @@ export default function CustomersModule({ onNotify }: CustomersModuleProps) {
   const totalCreditBalance = store.customers.reduce((s, c) => s + c.creditBalance, 0);
   const totalSpend = store.customers.reduce((s, c) => s + c.totalSpent, 0);
 
-  const handleSaveCustomer = (e: React.FormEvent) => {
+  const handleSaveCustomer = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !phone.trim()) {
       setFormError('Customer name and phone number are required.');
@@ -87,13 +96,13 @@ export default function CustomersModule({ onNotify }: CustomersModuleProps) {
     }
 
     const limit = Math.max(0, Number(creditLimit) || 0);
-    const created = posStore.addCustomer({
+    const created = await posStore.addCustomer({
       name: name.trim(),
       type: custType,
       phone: phone.trim(),
       email: email.trim() || '—',
-      address: address.trim() || 'Local Delivery Area',
-      creditLimit: limit,
+      address: address.trim(),
+      creditLimit: owner && custType !== 'Walk-in' ? limit : 0,
       creditBalance: 0,
     });
 
@@ -104,6 +113,17 @@ export default function CustomersModule({ onNotify }: CustomersModuleProps) {
     setEmail('');
     setAddress('');
     setFormError(null);
+  };
+
+  const openCreate = () => {
+    setFormError(null);
+    setCustType('Wholesale');
+    setCreditLimit('0');
+    setName('');
+    setPhone('');
+    setEmail('');
+    setAddress('');
+    setModalOpen(true);
   };
 
   return (
@@ -142,23 +162,23 @@ export default function CustomersModule({ onNotify }: CustomersModuleProps) {
             />
           </div>
 
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={() => {
-              setFormError(null);
-              setModalOpen(true);
-            }}
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Add Customer
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {archiveMenu}
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={openCreate}
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Add Customer
+            </Button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <StatTile label="Registered Accounts" value={store.customers.length} />
           <StatTile label="Open Credit Balance" value={formatCurrency(totalCreditBalance)} />
-          <StatTile label="Lifetime Account Spend" value={formatCurrency(totalSpend)} />
+          <StatTile label={owner ? "Lifetime Account Spend" : "Sales on my account"} value={formatCurrency(totalSpend)} />
         </div>
 
         <Card className="overflow-hidden">
@@ -179,9 +199,11 @@ export default function CustomersModule({ onNotify }: CustomersModuleProps) {
                   <th className="px-3 py-2.5 text-right">Orders</th>
                   <th className="px-3 py-2.5 text-right">Credit Due</th>
                   <th className="py-2.5 pl-3 pr-5 text-right">Total Spend</th>
+                  {owner && <th className="px-3 py-2.5 text-right">Action</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E2E8F0]/80 text-[13px]">
+                {!pagedCustomers.length && <tr><td colSpan={10}><EmptyRecords noun="customers" filtered={store.customers.length > 0} reset={() => { setSearch(''); setTypeFilter('All'); setPage(1); }} create={openCreate} action="Add customer" /></td></tr>}
                 {pagedCustomers.map((cust) => (
                   <tr
                     key={cust.id}
@@ -192,7 +214,7 @@ export default function CustomersModule({ onNotify }: CustomersModuleProps) {
                       <div className="flex items-center gap-2.5">
                         <Avatar initials={getInitials(cust.name)} size="sm" />
                         <div>
-                          <div className="font-medium text-zinc-900">{cust.name}</div>
+                          <div className="font-medium text-zinc-900"><button type="button" className="text-left font-semibold text-emerald-800 hover:underline" onClick={e => { e.stopPropagation(); setProfileCustomer(cust); }}>{cust.name}</button></div>
                           <div className="text-[11px] text-zinc-500">{cust.address}</div>
                         </div>
                       </div>
@@ -229,6 +251,7 @@ export default function CustomersModule({ onNotify }: CustomersModuleProps) {
                     <td className="py-3 pl-3 pr-5 text-right font-semibold text-zinc-900 tabular-nums">
                       {formatCurrency(cust.totalSpent)}
                     </td>
+                    {owner && <td className="px-3 py-3 text-right">{archiveAction(cust)}</td>}
                   </tr>
                 ))}
               </tbody>
@@ -266,6 +289,20 @@ export default function CustomersModule({ onNotify }: CustomersModuleProps) {
                 <span className="text-zinc-500">Address</span>
                 <span className="text-zinc-800">{profileCustomer.address}</span>
               </div>
+              {owner && profileCustomer.type !== 'Walk-in' && <form className="flex items-end gap-2" onSubmit={async e => {
+                e.preventDefault();
+                const limit = Number(new FormData(e.currentTarget).get('limit'));
+                try {
+                  await posStore.updateCredit(profileCustomer.id, limit);
+                  setProfileCustomer({ ...profileCustomer, creditLimit: limit });
+                  onNotify?.('Credit limit updated.');
+                } catch { return; }
+              }}>
+                <FormField label="Credit limit (₱)" htmlFor="profile-limit">
+                  <Input key={profileCustomer.id} id="profile-limit" name="limit" type="number" min="0" step="0.01" required defaultValue={profileCustomer.creditLimit} />
+                </FormField>
+                <Button type="submit">Update limit</Button>
+              </form>}
               {profileCustomer.creditLimit > 0 && (
                 <div className="border-t border-zinc-200/70 pt-3">
                   <ProgressBar
@@ -335,22 +372,22 @@ export default function CustomersModule({ onNotify }: CustomersModuleProps) {
             <Select
               id="cust-type"
               value={custType}
-              onChange={(e) => setCustType(e.target.value as Customer['type'])}
+              onChange={(e) => { setCustType(e.target.value as Customer['type']); setCreditLimit('0'); }}
             >
               <option value="Wholesale">Wholesale</option>
               <option value="Farm Account">Farm Account</option>
               <option value="Walk-in">Walk-in</option>
             </Select>
           </FormField>
-          <FormField label="Credit Limit ($)" htmlFor="cust-limit">
+          {owner && custType !== 'Walk-in' && <FormField label="Credit Limit (₱)" htmlFor="cust-limit" hint="Credit is off at zero. Enter a positive limit to enable credit.">
             <Input
-              id="cust-limit"
+              id="cust-limit" step="0.01"
               type="number"
               min="0"
               value={creditLimit}
               onChange={(e) => setCreditLimit(e.target.value)}
             />
-          </FormField>
+          </FormField>}
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <FormField label="Phone" htmlFor="cust-phone" required>

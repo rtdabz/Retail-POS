@@ -1,289 +1,235 @@
-import { ArrowLeft, Eye, EyeOff } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { ArrowLeft, ArrowRight, Check, Database, Eye, EyeOff, KeyRound, Loader2, LockKeyhole, Mail, Store, UserRound } from 'lucide-react';
+import { useRef, useState, type FormEvent } from 'react';
 import { BrandLogo } from '../components/brand/BrandLogo';
-import { Button } from '../components/ui/Button';
-import { FormField, Input } from '../components/ui/FormField';
-import { usePosStore } from '../hooks/usePosStore';
+import { HarvestLandscape } from '../components/brand/HarvestLandscape';
 import { authService, type AuthSession } from '../services/authService';
 
 interface LoginPageProps {
+  setupToken?: string;
   onSuccess: (session: AuthSession) => void;
-  onBackToLanding: () => void;
+  onBackToLanding?: () => void;
 }
 
-export default function LoginPage({ onSuccess, onBackToLanding }: LoginPageProps) {
-  const store = usePosStore();
+type Field = 'name' | 'email' | 'password' | 'pin' | 'records';
+type Errors = Partial<Record<Field, string>>;
 
-  const [email, setEmail] = useState('elena@riceandfeeds.pos');
-  const [password, setPassword] = useState('pos1234');
+function localRecords() {
+  try {
+    return localStorage.getItem('rfpos_store_v2') !== null;
+  } catch {
+    return null;
+  }
+}
+
+const recordOptions = [
+  { migrate: true, icon: Database, title: 'Import existing records',
+    detail: 'Move sales, stock and customers into this store, including demo records. Recreate staff logins separately.' },
+  { migrate: false, icon: Store, title: 'Start with an empty store',
+    detail: 'Keep the old records in this browser. They won’t appear in the new store.' },
+];
+
+export default function LoginPage({ onSuccess, onBackToLanding, setupToken }: LoginPageProps) {
+  const setup = Boolean(setupToken) && authService.needsSetup();
+  const [hasLegacy] = useState(() => setup && localRecords());
+  const [secondStep, setSecondStep] = useState(false);
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [pin, setPin] = useState('');
+  const [importLocal, setImportLocal] = useState<boolean>();
   const [showPassword, setShowPassword] = useState(false);
-  const [rememberSession, setRememberSession] = useState(true);
+  const [remember, setRemember] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
-  const [fieldErrors, setFieldErrors] = useState<{ email?: string; password?: string }>({});
+  const [authError, setAuthError] = useState('');
+  const [errors, setErrors] = useState<Errors>({});
+  const form = useRef<HTMLFormElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const security = setup && secondStep;
+  const firstStep = setup && !secondStep;
 
-  const activeStaff = store.users.filter((u) => u.status === 'Active');
+  function changeStep(next: boolean) {
+    setShowPassword(false);
+    setErrors({});
+    setAuthError('');
+    setSecondStep(next);
+    requestAnimationFrame(() => heading.current?.focus());
+  }
 
-  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
+  function clearError(field: Field) {
+    setErrors(prev => ({ ...prev, [field]: undefined }));
+    setAuthError('');
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
     if (submitting) return;
-
-    const nextFieldErrors: { email?: string; password?: string } = {};
-    const cleanEmail = email.trim();
-
-    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      nextFieldErrors.email = 'Enter a valid staff email address.';
+    const invalid: Errors = {};
+    if (!security) {
+      if (setup && !name.trim()) invalid.name = 'Enter your name.';
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) invalid.email = 'Enter a valid email address.';
+      if (!password) invalid.password = 'Enter your password.';
+      else if (setup && password.trim().length < 12) invalid.password = 'Use at least 12 characters.';
+    } else {
+      if (!/^\d{6}$/.test(pin)) invalid.pin = 'Enter all six digits.';
+      if (hasLegacy && importLocal === undefined) invalid.records = 'Choose how to handle your existing records.';
     }
-    if (!password || password.length < 4) {
-      nextFieldErrors.password = 'Enter a password with at least 4 characters.';
-    }
-
-    if (Object.keys(nextFieldErrors).length > 0) {
-      setFieldErrors(nextFieldErrors);
-      setAuthError(null);
+    setErrors(invalid);
+    setAuthError('');
+    if (Object.keys(invalid).length) {
+      requestAnimationFrame(() => form.current?.querySelector<HTMLInputElement>('input[aria-invalid="true"]')?.focus());
       return;
     }
-
-    setFieldErrors({});
-    setAuthError(null);
+    if (firstStep) return changeStep(true);
+    if (security && (hasLegacy === null || localRecords() !== hasLegacy)) {
+      setAuthError('Browser storage changed or is unavailable. Check storage access and reload before setup.');
+      return;
+    }
     setSubmitting(true);
-
-    // Brief async transition so submission lock and loading state remain visible
-    await new Promise((resolve) => window.setTimeout(resolve, 180));
-
     try {
-      const session = authService.signIn({
-        email: cleanEmail,
-        password,
-        remember: rememberSession,
-      });
+      const credentials = { email: email.trim(), password, remember };
+      const session = security && setupToken
+        ? await authService.setupOwner({ ...credentials, setupToken, name: name.trim(), pin, importLocal: importLocal === true })
+        : await authService.signIn(credentials);
       onSuccess(session);
     } catch (err) {
-      setAuthError(
-        err instanceof Error ? err.message : 'Unable to sign in with these credentials.'
-      );
+      setAuthError(err instanceof Error ? err.message : 'Could not open the register. Try again.');
     } finally {
       setSubmitting(false);
     }
-  };
+  }
+
+  const fields = [
+    { key: 'name', id: 'owner-name', label: 'Full name', icon: UserRound, type: 'text', placeholder: 'Your full name',
+      value: name, update: setName, autocomplete: 'name' },
+    { key: 'email', id: 'login-email', label: 'Email address', icon: Mail, type: 'email', placeholder: 'you@example.com',
+      value: email, update: setEmail, autocomplete: 'username' },
+    { key: 'password', id: 'login-password', label: 'Password', icon: LockKeyhole, type: showPassword ? 'text' : 'password',
+      placeholder: setup ? 'At least 12 characters' : 'Enter your password', value: password, update: setPassword,
+      autocomplete: setup ? 'new-password' : 'current-password' },
+    { key: 'pin', id: 'owner-pin', label: 'Owner approval PIN', icon: KeyRound, type: 'password',
+      placeholder: 'Six digits', value: pin, update: setPin, autocomplete: 'off' },
+  ] as const;
 
   return (
-    <div className="grid min-h-screen grid-cols-1 bg-white text-[#1F2937] lg:grid-cols-12">
-      {/* Left Context Panel (Desktop - Deep Forest / Soft Green anchor) */}
-      <aside className="hidden flex-col justify-between border-r border-[#E2E8F0] bg-[#14532D] p-10 text-white lg:col-span-5 lg:flex xl:p-12">
-        <div className="flex items-center justify-between gap-4">
-          <BrandLogo
-            tone="dark"
-            title={store.settings.storeName}
-            subtitle={`${store.settings.branchName} · ${store.settings.registerId}`}
-          />
-          <button
-            type="button"
-            onClick={onBackToLanding}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-[#DCFCE7] transition-colors hover:text-white cursor-pointer"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            Overview
+    <main className="flex min-h-dvh flex-col items-center justify-center bg-[#f2f6f3] px-4 py-6 text-[#162e28] sm:p-8 [-webkit-app-region:drag]">
+      <div className="w-full max-w-[480px] lg:max-w-[1040px] [-webkit-app-region:no-drag]">
+        {onBackToLanding && (
+          <button type="button" onClick={onBackToLanding} disabled={submitting}
+            className="mb-4 inline-flex min-h-9 items-center gap-2 rounded-md text-sm font-medium text-[#476359] hover:text-emerald-900 focus-visible:ring-2 focus-visible:ring-emerald-700">
+            <ArrowLeft size={16} /> Back to overview
           </button>
-        </div>
-
-        <div className="max-w-md space-y-6">
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#DCFCE7]">
-              Authorized Store Access
-            </p>
-            <h1 className="mt-2 font-[var(--font-display)] text-2xl font-semibold tracking-[-0.02em] text-white">
-              Counter &amp; Warehouse Terminal
-            </h1>
-            <p className="mt-2 text-xs leading-5 text-[#DCFCE7]/85">
-              Sign in with your store role to open live POS billing, base-kilogram stock
-              adjustments, supplier receiving, and customer account ledgers.
-            </p>
-          </div>
-
-          <div className="divide-y divide-white/10 rounded-lg border border-white/15 bg-[#15803D]/40 text-xs">
-            <div className="flex items-center justify-between px-4 py-2.5">
-              <span className="text-[#DCFCE7]/80">Branch Terminal</span>
-              <span className="font-medium text-white">
-                {store.settings.branchName} · {store.settings.registerId}
+        )}
+        <div className="grid overflow-hidden rounded-[24px] border border-[#dce7e0] bg-white shadow-[0_18px_65px_-25px_rgba(13,59,42,0.22)] lg:min-h-[610px] lg:grid-cols-[44%_56%]">
+          <aside className="relative isolate overflow-hidden bg-[#0b392f] px-6 py-5 sm:px-9 lg:p-11">
+            <div className="absolute inset-0 -z-10 hidden lg:block"><HarvestLandscape /></div>
+            <div className="flex items-center gap-3 text-white lg:flex-col lg:items-start lg:gap-5">
+              <span className="grid size-11 place-items-center rounded-xl bg-white/10 ring-1 ring-white/25 lg:size-14 [&_svg]:size-7 [&_span]:bg-transparent [&_span]:shadow-none [&_span]:ring-0">
+                <BrandLogo showText={false} tone="dark" />
               </span>
-            </div>
-            <div className="flex items-center justify-between px-4 py-2.5">
-              <span className="text-[#DCFCE7]/80">Inventory Base Unit</span>
-              <span className="font-medium text-white">Kilogram (kg)</span>
-            </div>
-            <div className="flex items-center justify-between px-4 py-2.5">
-              <span className="text-[#DCFCE7]/80">Selling Modes</span>
-              <span className="font-medium text-white">Retail (kg) &amp; Wholesale (sack)</span>
-            </div>
-          </div>
-        </div>
-
-        <div className="text-[11px] text-[#DCFCE7]/75">
-          All checkout receipts, refunds, and stock changes are recorded under the signed-in
-          operator.
-        </div>
-      </aside>
-
-      {/* Right Prominent Sign-In Form */}
-      <main className="flex flex-col justify-between px-6 py-8 sm:px-10 lg:col-span-7">
-        {/* Mobile Header */}
-        <div className="flex items-center justify-between lg:hidden">
-          <BrandLogo size="sm" title={store.settings.storeName} />
-          <button
-            type="button"
-            onClick={onBackToLanding}
-            className="inline-flex items-center gap-1 text-xs font-medium text-zinc-600 hover:text-zinc-900 cursor-pointer"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            Overview
-          </button>
-        </div>
-
-        <div className="mx-auto my-auto w-full max-w-[380px] py-8 animate-saas-fade">
-          <div>
-            <h2 className="font-[var(--font-display)] text-xl font-semibold tracking-[-0.02em] text-zinc-900">
-              Sign in to workspace
-            </h2>
-            <p className="mt-1 text-xs text-zinc-500">
-              Enter your operator credentials to start your shift.
-            </p>
-          </div>
-
-          <form onSubmit={handleSubmit} noValidate className="mt-6 space-y-4">
-            <FormField
-              label="Staff Email"
-              htmlFor="login-email"
-              required
-              error={fieldErrors.email}
-            >
-              <Input
-                id="login-email"
-                type="email"
-                autoComplete="username"
-                placeholder="elena@riceandfeeds.pos"
-                value={email}
-                hasError={Boolean(fieldErrors.email)}
-                onChange={(e) => {
-                  setEmail(e.target.value);
-                  setFieldErrors((prev) => ({ ...prev, email: undefined }));
-                  setAuthError(null);
-                }}
-              />
-            </FormField>
-
-            <FormField
-              label="Password"
-              htmlFor="login-password"
-              required
-              error={fieldErrors.password}
-            >
-              <div className="relative">
-                <Input
-                  id="login-password"
-                  type={showPassword ? 'text' : 'password'}
-                  autoComplete="current-password"
-                  placeholder="Enter your password"
-                  value={password}
-                  hasError={Boolean(fieldErrors.password)}
-                  className="pr-9"
-                  onChange={(e) => {
-                    setPassword(e.target.value);
-                    setFieldErrors((prev) => ({ ...prev, password: undefined }));
-                    setAuthError(null);
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((prev) => !prev)}
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  className="absolute inset-y-0 right-0 flex items-center px-2.5 text-zinc-400 hover:text-zinc-700 cursor-pointer"
-                >
-                  {showPassword ? (
-                    <EyeOff className="h-3.5 w-3.5" />
-                  ) : (
-                    <Eye className="h-3.5 w-3.5" />
-                  )}
-                </button>
+              <div>
+                <p className="font-[var(--font-display)] text-lg font-bold tracking-tight lg:text-[34px] lg:leading-tight">Retail POS</p>
+                <p className="mt-1 text-xs text-[#d1e9d9] lg:text-[15px]">{authService.isTestStore() ? 'Test store' : 'Retail & wholesale'}</p>
               </div>
-            </FormField>
-
-            <div className="flex items-center justify-between pt-0.5 text-xs">
-              <label
-                htmlFor="login-remember"
-                className="inline-flex items-center gap-2 text-zinc-600 cursor-pointer"
-              >
-                <input
-                  id="login-remember"
-                  type="checkbox"
-                  checked={rememberSession}
-                  onChange={(e) => setRememberSession(e.target.checked)}
-                  className="h-3.5 w-3.5 rounded border-zinc-300 text-emerald-600 focus:ring-emerald-500/20"
-                />
-                Keep session active on this terminal
-              </label>
             </div>
+          </aside>
 
-            {authError && (
-              <div
-                role="alert"
-                className="rounded-lg border border-[#DC2626]/30 bg-red-50 px-3 py-2 text-xs font-medium text-[#DC2626]"
-              >
-                {authError}
-              </div>
-            )}
+          <section className="flex items-center px-6 py-8 sm:px-10 sm:py-11 lg:px-14 xl:px-20">
+            <form ref={form} onSubmit={handleSubmit} noValidate className="mx-auto w-full max-w-[410px]">
+              {setup && (
+                <div className="mb-6 flex items-center gap-3 text-xs font-semibold text-[#206948]">
+                  <span>Step {secondStep ? 2 : 1} of 2</span>
+                  <div className="flex gap-1.5" aria-hidden="true">
+                    <span className="h-1.5 w-10 rounded-full bg-[#19724c]" />
+                    <span className={secondStep ? 'h-1.5 w-10 rounded-full bg-[#19724c]' : 'h-1.5 w-10 rounded-full bg-[#dce8df]'} />
+                  </div>
+                </div>
+              )}
+              <h1 ref={heading} tabIndex={-1} className="font-[var(--font-display)] text-[27px] leading-tight font-bold tracking-[-0.035em] outline-none sm:text-[31px]">
+                {security ? 'Protect your store' : setup ? 'Create your owner account' : 'Welcome back'}
+              </h1>
+              <p className="mt-2 text-sm leading-6 text-[#586c65]">
+                {security ? 'Choose a private PIN to approve refunds, discounts and credit transactions.'
+                  : setup ? 'Use this account to run the register, manage stock and add cashiers.'
+                  : 'Use your store email and password.'}
+              </p>
 
-            <Button
-              type="submit"
-              variant="primary"
-              size="md"
-              isLoading={submitting}
-              className="h-10 w-full"
-            >
-              Sign In
-            </Button>
-          </form>
-
-          {/* Quiet Role Account Switcher */}
-          <div className="mt-7 border-t border-[#E2E8F0] pt-5">
-            <div className="text-[11px] font-medium text-[#64748B]">
-              Select a registered terminal operator
-            </div>
-            <div className="mt-2 divide-y divide-[#E2E8F0] rounded-lg border border-[#E2E8F0] bg-[#F0FDF4]/50">
-              {activeStaff.map((staff) => {
-                const isSelected = email.trim().toLowerCase() === staff.email.toLowerCase();
-                return (
-                  <button
-                    key={staff.id}
-                    type="button"
-                    onClick={() => {
-                      setEmail(staff.email);
-                      setPassword('pos1234');
-                      setFieldErrors({});
-                      setAuthError(null);
-                    }}
-                    className={`flex w-full items-center justify-between px-3 py-2 text-left text-xs transition-colors cursor-pointer ${
-                      isSelected
-                        ? 'bg-[#DCFCE7] text-[#14532D]'
-                        : 'text-[#1F2937] hover:bg-white'
-                    }`}
-                  >
-                    <div>
-                      <div className="font-medium text-[#1F2937]">{staff.name}</div>
-                      <div className="text-[11px] text-[#64748B]">{staff.email}</div>
+              <fieldset disabled={submitting} className="mt-7 min-w-0 space-y-5">
+                {fields.map(({key, id, label, icon: Icon, type, placeholder, value, update, autocomplete}) => {
+                  if ((key === 'pin') !== security || (key === 'name' && !setup)) return null;
+                  return (
+                    <div key={key}>
+                      <label htmlFor={id} className="mb-2 block text-[13px] font-semibold">{label}</label>
+                      <div className="relative">
+                        <Icon size={17} aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-[#70857c]" />
+                        <input id={id} name={key} type={type} required value={value} autoComplete={autocomplete}
+                          maxLength={key === 'pin' ? 6 : key === 'password' ? 256 : undefined}
+                          inputMode={key === 'pin' ? 'numeric' : undefined}
+                          placeholder={placeholder} aria-invalid={!!errors[key]}
+                          aria-describedby={errors[key] ? id + '-error' : undefined}
+                          onChange={e => {
+                            update(key === 'pin' ? e.target.value.replace(/\D/g, '') : e.target.value);
+                            clearError(key);
+                          }}
+                          className="h-12 w-full rounded-[10px] border border-[#ccd9d2] bg-white pr-11 pl-11 text-base text-[#172d25] shadow-xs transition-colors outline-none placeholder:text-[#788983] focus:border-emerald-700 focus:ring-3 focus:ring-emerald-700/10 aria-invalid:border-red-600 sm:text-sm" />
+                        {key === 'password' && <button type="button" aria-label={showPassword ? 'Hide password' : 'Show password'}
+                          aria-pressed={showPassword} onClick={() => setShowPassword(v => !v)}
+                          className="absolute inset-y-0 right-0 grid w-12 place-items-center rounded-lg text-[#5a7167] hover:text-emerald-900 focus-visible:ring-2 focus-visible:ring-emerald-700">
+                          {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                        </button>}
+                      </div>
+                      {errors[key] && <p id={id + '-error'} className="mt-1.5 text-xs text-red-700">{errors[key]}</p>}
                     </div>
-                    <span className="text-[11px] font-medium text-[#15803D]">{staff.role}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
+                  );
+                })}
 
-        <div className="text-center text-[11px] text-zinc-400 lg:text-left">
-          Rice &amp; Feeds POS · Authorized Store Terminal
+                {security && (hasLegacy ? (
+                  <fieldset className="space-y-2">
+                    <legend className="mb-2 text-[13px] font-semibold">Existing records found in this browser</legend>
+                    {recordOptions.map(({migrate, title, detail, icon: Icon}) => (
+                      <label key={title} className="flex cursor-pointer items-start gap-3 rounded-xl border border-[#d7e1db] p-3.5 hover:bg-[#f8faf8] has-checked:border-emerald-700 has-checked:bg-emerald-50 has-focus-visible:ring-2 has-focus-visible:ring-emerald-700">
+                        <Icon size={18} className="mt-0.5 shrink-0 text-emerald-800" aria-hidden="true" />
+                        <span className="flex-1">
+                          <strong className="block text-[13px] font-semibold">{title}</strong>
+                          <span className="mt-1 block text-xs leading-[1.55] text-[#52685e]">{detail}</span>
+                        </span>
+                        <input type="radio" className="mt-0.5 size-4 accent-emerald-800" name="migration"
+                          value={String(migrate)} checked={importLocal === migrate} aria-invalid={!!errors.records}
+                          aria-describedby={errors.records ? 'migration-error' : undefined}
+                          onChange={() => { setImportLocal(migrate); clearError('records'); }} />
+                      </label>
+                    ))}
+                    {errors.records && <p id="migration-error" className="text-xs text-red-700">{errors.records}</p>}
+                  </fieldset>
+                ) : <p className="rounded-xl bg-[#f0f6f2] p-4 text-[13px] leading-5 text-[#476359]">
+                  {hasLegacy === null ? 'Browser storage is unavailable. Check your browser settings before creating your store.'
+                    : 'This store will start empty. To import previous records, complete setup in the original browser at the original address.'}
+                </p>)}
+
+                {!firstStep && <label className="flex cursor-pointer items-center gap-2.5 text-[13px] text-[#455d53]">
+                  <input type="checkbox" id="login-remember" checked={remember} onChange={e => setRemember(e.target.checked)}
+                    className="size-4 shrink-0 accent-emerald-800" />
+                  Stay signed in for up to 12 hours on this computer
+                </label>}
+
+                {authError && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{authError}</p>}
+                <div className="flex gap-3 pt-1">
+                  {security && <button type="button" onClick={() => changeStep(false)}
+                    className="rounded-[10px] border border-[#cfdcd4] px-4 text-sm font-semibold hover:bg-slate-50">Back</button>}
+                  <button type="submit" disabled={submitting || (security && hasLegacy === null)}
+                    className="flex min-h-12 flex-1 items-center justify-center gap-2 rounded-[10px] bg-[#146b46] px-3 py-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#10583b] focus-visible:ring-3 focus-visible:ring-emerald-700/30 focus-visible:ring-offset-2 disabled:opacity-60">
+                    {submitting && <Loader2 size={17} className="animate-spin motion-reduce:animate-none" />}
+                    {firstStep ? 'Continue' : setup ? 'Create Owner account' : 'Sign In'}
+                    {!submitting && (security ? <Check size={17} /> : <ArrowRight size={17} />)}
+                  </button>
+                </div>
+              </fieldset>
+              {!setup && <p className="mt-6 border-t border-[#e3ebe5] pt-5 text-center text-[13px] leading-5 text-[#586c65]">
+                Need access? Ask the store owner to create your account.
+              </p>}
+            </form>
+          </section>
         </div>
-      </main>
-    </div>
+      </div>
+    </main>
   );
 }

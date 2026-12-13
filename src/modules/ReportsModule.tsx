@@ -1,4 +1,8 @@
-import { Download } from 'lucide-react';
+import { authService } from '../services/authService';
+import { ConsolidatedInventory } from './ConsolidatedInventory';
+import { ClosingReport } from '../components/dashboard/ClosingReport';
+import { Download, FileSpreadsheet } from 'lucide-react';
+import templateUrl from '../services/retail-report.xlsx?url';
 import { useState } from 'react';
 import {
   CATEGORY_PALETTE,
@@ -21,9 +25,11 @@ import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/Card';
 import { SegmentedControl } from '../components/ui/SegmentedControl';
-import { SALES_SERIES } from '../data/mockData';
+import { productCsv, reportCsv } from '../services/reportCsv';
+import { reportData } from '../services/reportData';
+import { periodSales } from '../services/salesMetrics';
 import { useAsyncQuery } from '../hooks/useAsyncQuery';
-import { usePosStore } from '../hooks/usePosStore';
+import { useAllRecords } from '../hooks/usePosStore';
 import { fetchModuleBootstrap } from '../services/dashboardService';
 import { buildDashboardOverview } from '../services/posStore';
 import type { ChartPeriod } from '../types/dashboard';
@@ -39,7 +45,11 @@ const PERIOD_OPTIONS: { id: ChartPeriod; label: string }[] = [
 ];
 
 export default function ReportsModule({ onNotify }: ReportsModuleProps) {
-  const store = usePosStore();
+  const owner = authService.getSession()?.role === 'Owner';
+  const store = useAllRecords();
+  const [tab, setTab] = useState<'sales'|'closing'|'inventory'>('sales');
+  const closing = tab === 'closing';
+  const [exporting, setExporting] = useState(false);
   const [period, setPeriod] = useState<ChartPeriod>('7d');
 
   const { status, error, isRefetching, refetch } = useAsyncQuery({
@@ -48,8 +58,10 @@ export default function ReportsModule({ onNotify }: ReportsModuleProps) {
     keepPreviousData: true,
   });
 
-  const overview = buildDashboardOverview(store);
-  const series = SALES_SERIES[period];
+  const sales = periodSales(store, period);
+  const { series } = sales;
+  const overview = buildDashboardOverview(store, sales);
+  const periodLabel = PERIOD_OPTIONS.find(option => option.id === period)!.label;
   const periodRevenue = series.reduce((s, d) => s + d.totalSales, 0);
   const periodTx = series.reduce((s, d) => s + d.transactions, 0);
 
@@ -57,13 +69,13 @@ export default function ReportsModule({ onNotify }: ReportsModuleProps) {
     (s, p) => s + (p.stockKg / (p.sackWeightKg || 1)) * p.wholesalePrice,
     0
   );
-  const healthySkus = store.products.filter((p) => p.stockKg > p.reorderPointKg).length;
+  const activeProducts = store.products.filter(p => p.active && !p.archivedAt);
+  const healthySkus = activeProducts.filter((p) => p.stockKg > p.reorderPointKg).length;
   const healthyRatio =
-    store.products.length > 0 ? (healthySkus / store.products.length) * 100 : 100;
+    activeProducts.length > 0 ? (healthySkus / activeProducts.length) * 100 : 100;
 
-  const todaySalesAmount = Number(
-    overview.kpis[0]?.value.replace(/[$,]/g, '') ?? 0
-  );
+  const todaySalesAmount = period === 'today' ? periodRevenue :
+    periodSales(store, 'today').completed.reduce((sum, tx) => sum + tx.amount, 0);
 
   const donutData = overview.categoryReport.map((cat, idx) => ({
     name: cat.category.split(' (')[0],
@@ -83,21 +95,45 @@ export default function ReportsModule({ onNotify }: ReportsModuleProps) {
     revenue: p.revenue,
   }));
 
-  const handleExportCsv = () => {
-    const header = 'SKU,Product,Category,Sold Today (kg),Revenue,Stock Remaining (kg)';
-    const rows = store.products.map(
-      (p) =>
-        `${p.sku},"${p.name}",${p.category},${p.soldKgToday},${p.revenueToday.toFixed(2)},${p.stockKg}`
-    );
-    const csv = [header, ...rows].join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const download = (blob: Blob, extension: string, prefix = 'retail-report') => {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `rice-feeds-report-${period}.csv`;
+    link.download = `${prefix}-${period}.${extension}`;
     link.click();
-    URL.revokeObjectURL(url);
-    onNotify?.(`Exported ${period} analytics report CSV.`);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    onNotify?.(`Export started for ${link.download}.`);
+  };
+
+  const handleExportExcel = async () => {
+    setExporting(true);
+    try {
+      const now = new Date();
+      const snapshot = periodSales(store, period, now);
+      const [{ buildReportWorkbook }, response] = await Promise.all([
+        import('../services/reportWorkbook'), fetch(templateUrl),
+      ]);
+      if (!response.ok) throw new Error('Template unavailable');
+      const bytes = buildReportWorkbook(new Uint8Array(await response.arrayBuffer()), store,
+        period, snapshot, buildDashboardOverview(store, snapshot).paymentBreakdown, now);
+      download(new Blob([new Uint8Array(bytes)], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      }), 'xlsx');
+    } catch {
+      onNotify?.('Could not create the Excel report. Retry or export CSV.');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handleExportCsv = (raw: boolean) => {
+    const now = new Date();
+    const snapshot = periodSales(store, period, now);
+    const data = reportData(store, period, snapshot, now);
+    const csv = raw ? productCsv(data) : reportCsv(data, store.settings.storeName,
+      store.settings.branchName, buildDashboardOverview(store, snapshot).paymentBreakdown);
+    download(new Blob([csv], { type: 'text/csv;charset=utf-8;' }), 'csv',
+      raw ? 'retail-products' : 'retail-report');
   };
 
   return (
@@ -110,6 +146,13 @@ export default function ReportsModule({ onNotify }: ReportsModuleProps) {
       inlineRefetchBanner
     >
       <div className="space-y-5">
+        <nav className="flex flex-wrap gap-2" aria-label="Reports">
+          <Button variant={tab === 'sales' ? 'primary' : 'outline'} onClick={() => setTab('sales')}>Sales analytics</Button>
+          <Button variant={closing ? 'primary' : 'outline'} onClick={() => setTab('closing')}>Cash closing & activity</Button>
+          {owner && store.branches && <Button variant={tab === 'inventory' ? 'primary' : 'outline'}
+            onClick={() => setTab('inventory')}>Branch inventory</Button>}
+        </nav>
+        {tab === 'inventory' && owner && store.branches ? <ConsolidatedInventory branches={store.branches}/> : closing ? <ClosingReport /> : <>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <SegmentedControl
             options={PERIOD_OPTIONS}
@@ -118,16 +161,26 @@ export default function ReportsModule({ onNotify }: ReportsModuleProps) {
             ariaLabel="Report period"
           />
 
-          <Button variant="outline" size="sm" onClick={handleExportCsv}>
-            <Download className="h-3.5 w-3.5" />
-            Export CSV Report
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="ghost" size="sm" onClick={() => handleExportCsv(true)}
+              title="Product rows only, for importing into other systems">
+              Raw CSV
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => handleExportCsv(false)}
+              title="Plain text with sales bars and a stock summary">
+              <Download className="h-3.5 w-3.5" />
+              CSV report
+            </Button>
+            <Button size="sm" isLoading={exporting} onClick={handleExportExcel}>
+              {!exporting && <FileSpreadsheet className="h-4 w-4" />}
+              {exporting ? 'Preparing Excel…' : 'Styled Excel report'}
+            </Button>
+          </div>
         </div>
 
-        {/* 4 Analytical Cards */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <div className="rounded-xl border border-zinc-200/85 bg-white p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
-            <div className="text-xs font-medium text-zinc-500">Period Gross Revenue</div>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <div className="rounded-xl border border-zinc-200 bg-white p-4">
+            <div className="text-xs font-medium text-zinc-500">Paid sales · {periodLabel}</div>
             <div className="mt-2 text-2xl font-semibold text-zinc-900 tabular-nums">
               {formatCurrency(periodRevenue)}
             </div>
@@ -135,36 +188,17 @@ export default function ReportsModule({ onNotify }: ReportsModuleProps) {
               {periodTx.toLocaleString()} completed orders
             </div>
           </div>
-
-          <div className="rounded-xl border border-zinc-200/85 bg-white p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
-            <div className="text-xs font-medium text-zinc-500">Wholesale Inventory Value</div>
-            <div className="mt-2 text-2xl font-semibold text-zinc-900 tabular-nums">
-              {formatCurrency(inventoryValue)}
+          <div className="rounded-xl border border-zinc-200 bg-white p-4">
+            <div className="text-xs font-medium text-zinc-500">Average paid sale</div>
+            <div className="mt-2 text-2xl font-semibold tabular-nums">
+              {periodTx ? formatCurrency(periodRevenue / periodTx) : '—'}
             </div>
-            <div className="mt-1 text-[11px] text-zinc-500">
-              Cost-basis stock valuation across warehouse
-            </div>
+            <div className="mt-1 text-xs text-zinc-500">Per completed order</div>
           </div>
-
-          <GoalProgress
-            title="Daily Revenue Goal"
-            achieved={todaySalesAmount}
-            target={store.settings.dailySalesTarget}
-            formatValue={(v) => formatCurrency(v, 0)}
-          />
-
-          <div className="flex items-center justify-between rounded-xl border border-zinc-200/85 bg-white p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
-            <CircularProgress
-              value={healthyRatio}
-              max={100}
-              size="md"
-              tone={healthyRatio >= 80 ? 'brand' : 'warning'}
-              label="Healthy SKU Ratio"
-              sublabel={`${healthySkus} of ${store.products.length} SKUs`}
-            />
-            <Badge variant={healthyRatio >= 80 ? 'success' : 'warning'}>
-              {healthyRatio >= 80 ? 'Optimal' : 'Attention'}
-            </Badge>
+          <div className="rounded-xl border border-zinc-200 bg-white p-4">
+            <div className="text-xs font-medium text-zinc-500">Unpaid credit · {periodLabel}</div>
+            <div className="mt-2 text-2xl font-semibold tabular-nums">{formatCurrency(sales.unpaid)}</div>
+            <div className="mt-1 text-xs text-zinc-500">Excluded from paid sales</div>
           </div>
         </div>
 
@@ -172,8 +206,8 @@ export default function ReportsModule({ onNotify }: ReportsModuleProps) {
         <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
           <div className="xl:col-span-7">
             <ChartContainer
-              title="Revenue & Rice Velocity Trend"
-              description="Gross store sales compared with rice staple revenue"
+              title="Sales trend"
+              description="Paid sales compared with rice line sales"
               height={220}
               legend={
                 <ChartLegend
@@ -207,14 +241,14 @@ export default function ReportsModule({ onNotify }: ReportsModuleProps) {
           <div className="xl:col-span-5">
             <ChartContainer
               title="Category Revenue Mix"
-              description="Rice vs. animal & aqua feeds today"
+              description={periodLabel + " · Sales by product category"}
               height={220}
             >
               <DonutChart
                 data={donutData}
                 height={200}
-                centerValue={formatCurrency(todaySalesAmount, 0)}
-                centerLabel="Today"
+                centerValue={formatCurrency(donutData.reduce((sum, item) => sum + item.value, 0), 0)}
+                centerLabel={periodLabel}
                 valueFormatter={(v) => formatCurrency(v)}
               />
             </ChartContainer>
@@ -226,7 +260,7 @@ export default function ReportsModule({ onNotify }: ReportsModuleProps) {
           <div className="xl:col-span-6">
             <ChartContainer
               title="Payment Tender & Volume"
-              description="Settlement totals vs. transaction counts"
+              description={periodLabel + " · Paid amounts and receipt counts"}
               height={215}
               legend={
                 <ChartLegend
@@ -256,7 +290,7 @@ export default function ReportsModule({ onNotify }: ReportsModuleProps) {
           <div className="xl:col-span-6">
             <ChartContainer
               title="Top Product Revenue"
-              description="Daily sales revenue by top-moving SKU"
+              description={periodLabel + " · Highest sales by SKU"}
               height={215}
             >
               <BarChart
@@ -278,7 +312,7 @@ export default function ReportsModule({ onNotify }: ReportsModuleProps) {
               <CardHeader>
                 <div>
                   <CardTitle>Category Contribution</CardTitle>
-                  <CardDescription>Today&apos;s share by product line</CardDescription>
+                  <CardDescription>{periodLabel} · Share by product line</CardDescription>
                 </div>
               </CardHeader>
               <CardContent>
@@ -289,7 +323,7 @@ export default function ReportsModule({ onNotify }: ReportsModuleProps) {
                     label: c.category,
                     value: c.sharePercent,
                     max: 100,
-                    supportingText: `${c.skus} SKUs · ${c.stockUnits} units`,
+                    supportingText: `${c.skus} SKUs · ${c.stockSummary}`,
                     showPercent: true,
                     tone: idx === 0 ? 'brand' : 'neutral',
                   }))}
@@ -303,7 +337,7 @@ export default function ReportsModule({ onNotify }: ReportsModuleProps) {
               <CardHeader>
                 <div>
                   <CardTitle>SKU Performance Breakdown</CardTitle>
-                  <CardDescription>Live sales velocity and remaining warehouse cover</CardDescription>
+                  <CardDescription>{periodLabel} · Top products sold and current stock</CardDescription>
                 </div>
               </CardHeader>
               <div className="overflow-x-auto">
@@ -329,7 +363,7 @@ export default function ReportsModule({ onNotify }: ReportsModuleProps) {
                         <td className="w-36 px-3 py-2.5">
                           <ProgressBar value={p.sharePercent} max={100} size="sm" />
                         </td>
-                        <td className="px-3 py-2.5 text-right tabular-nums">{p.unitsSold}</td>
+                        <td className="px-3 py-2.5 text-right tabular-nums">{p.unitsSold} {p.unitLabel}</td>
                         <td className="py-2.5 pl-3 pr-5 text-right font-semibold text-zinc-900 tabular-nums">
                           {formatCurrency(p.revenue)}
                         </td>
@@ -341,6 +375,42 @@ export default function ReportsModule({ onNotify }: ReportsModuleProps) {
             </Card>
           </div>
         </div>
+
+        <h2 className="text-sm font-semibold">Current stock and today’s goal</h2>
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="rounded-xl border border-zinc-200/85 bg-white p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
+            <div className="text-xs font-medium text-zinc-500">Stock at wholesale selling prices</div>
+            <div className="mt-2 text-2xl font-semibold text-zinc-900 tabular-nums">
+              {formatCurrency(inventoryValue)}
+            </div>
+            <div className="mt-1 text-[11px] text-zinc-500">
+              Current stock · estimated selling value
+            </div>
+          </div>
+
+          <GoalProgress
+            title="Today’s revenue goal"
+            achieved={todaySalesAmount}
+            target={store.settings.dailySalesTarget}
+            formatValue={(v) => formatCurrency(v, 0)}
+          />
+
+          <div className="flex items-center justify-between rounded-xl border border-zinc-200/85 bg-white p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
+            <CircularProgress
+              value={healthyRatio}
+              max={100}
+              size="md"
+              tone={healthyRatio >= 80 ? 'brand' : 'warning'}
+              label="Current healthy SKUs"
+              sublabel={`${healthySkus} of ${activeProducts.length} SKUs`}
+            />
+            <Badge variant={healthyRatio >= 80 ? 'success' : 'warning'}>
+              {healthyRatio >= 80 ? 'Optimal' : 'Attention'}
+            </Badge>
+          </div>
+        </div>
+
+        </>}
       </div>
     </AsyncStateBoundary>
   );

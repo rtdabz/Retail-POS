@@ -102,11 +102,11 @@ export function BirSalesInvoice({
               </div>
               <div className="flex justify-between gap-2 text-[10px] tabular-nums">
                 <span className="text-zinc-700">
-                  {formatSellingQty(line.quantity, line.sellingUnit, line.sellingType)} × $
-                  {line.unitPrice.toFixed(2)}/{line.sellingUnit} ({formatKg(line.weightKg)})
+                  {formatSellingQty(line.quantity, line.sellingUnit, line.sellingType)} × ₱
+                  {line.unitPrice.toFixed(2)}/{line.sellingUnit} ({formatKg(line.weightKg, line.baseUnit)})
                 </span>
                 <span className="shrink-0 font-semibold text-zinc-950">
-                  ${line.lineTotal.toFixed(2)}
+                  ₱{line.lineTotal.toFixed(2)}
                 </span>
               </div>
             </div>
@@ -118,12 +118,12 @@ export function BirSalesInvoice({
       <section className="mt-2.5 space-y-1 border-b border-dashed border-zinc-300 pb-2 text-[10.5px] tabular-nums">
         <div className="flex justify-between">
           <span className="text-zinc-700">Subtotal</span>
-          <span>${transaction.subtotal.toFixed(2)}</span>
+          <span>₱{transaction.subtotal.toFixed(2)}</span>
         </div>
         {discountAmount > 0 && (
           <div className="flex justify-between">
             <span className="text-zinc-700">Discounts</span>
-            <span>-${discountAmount.toFixed(2)}</span>
+            <span>-₱{discountAmount.toFixed(2)}</span>
           </div>
         )}
 
@@ -131,28 +131,28 @@ export function BirSalesInvoice({
           <div className="space-y-0.5 border-t border-zinc-200 pt-1 text-[10px]">
             <div className="flex justify-between">
               <span className="text-zinc-600">VATable Sales</span>
-              <span>${vatBreakdown.vatableSales.toFixed(2)}</span>
+              <span>₱{vatBreakdown.vatableSales.toFixed(2)}</span>
             </div>
             <div className="flex justify-between">
               <span className="text-zinc-600">
                 VAT Amount ({settings.taxRatePercent || 12}%)
               </span>
-              <span>${vatBreakdown.vatAmount.toFixed(2)}</span>
+              <span>₱{vatBreakdown.vatAmount.toFixed(2)}</span>
             </div>
             <div className="flex justify-between">
               <span className="text-zinc-600">VAT-Exempt Sales</span>
-              <span>${vatBreakdown.vatExemptSales.toFixed(2)}</span>
+              <span>₱{vatBreakdown.vatExemptSales.toFixed(2)}</span>
             </div>
             <div className="flex justify-between">
               <span className="text-zinc-600">Zero-Rated Sales</span>
-              <span>${vatBreakdown.zeroRatedSales.toFixed(2)}</span>
+              <span>₱{vatBreakdown.zeroRatedSales.toFixed(2)}</span>
             </div>
           </div>
         )}
 
         <div className="flex justify-between border-t border-zinc-300 pt-1 text-[12px] font-bold text-zinc-950">
           <span>TOTAL AMOUNT DUE</span>
-          <span>${transaction.amount.toFixed(2)}</span>
+          <span>₱{transaction.amount.toFixed(2)}</span>
         </div>
 
         <div className="pt-1.5 text-[10px]">
@@ -162,11 +162,11 @@ export function BirSalesInvoice({
           </div>
           <div className="flex justify-between">
             <span className="text-zinc-600">Amount Tendered</span>
-            <span>${transaction.amountTendered.toFixed(2)}</span>
+            <span>₱{transaction.amountTendered.toFixed(2)}</span>
           </div>
           <div className="flex justify-between">
             <span className="text-zinc-600">Change</span>
-            <span>${transaction.changeDue.toFixed(2)}</span>
+            <span>₱{transaction.changeDue.toFixed(2)}</span>
           </div>
         </div>
       </section>

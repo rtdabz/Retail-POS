@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { AlertCircle, ClipboardCheck, ShieldCheck } from 'lucide-react';
 import { formatCurrency } from '../analytics';
 import type { PaymentMethod, SellingType } from '../../types/pos';
@@ -16,12 +17,14 @@ export interface SaleConfirmationLine {
   unitPrice: number;
   lineTotal: number;
   weightKg: number;
+  baseUnit: string;
 }
 
 export interface SaleConfirmationModalProps {
   open: boolean;
   onGoBack: () => void;
-  onConfirm: () => void;
+  onConfirm: (approval: string) => void;
+  approvalRequired: boolean;
   isSubmitting: boolean;
   errorMessage?: string | null;
   customerName: string;
@@ -36,7 +39,7 @@ export interface SaleConfirmationModalProps {
   totalAmount: number;
   amountTendered: number;
   changeDue: number;
-  totalWeightKg: number;
+  cartSummary: string;
 }
 
 /**
@@ -47,6 +50,7 @@ export function SaleConfirmationModal({
   open,
   onGoBack,
   onConfirm,
+  approvalRequired,
   isSubmitting,
   errorMessage,
   customerName,
@@ -61,12 +65,14 @@ export function SaleConfirmationModal({
   totalAmount,
   amountTendered,
   changeDue,
-  totalWeightKg,
+  cartSummary,
 }: SaleConfirmationModalProps) {
+  const [pin, setPin] = useState('');
+  const goBack = () => { setPin(''); onGoBack(); };
   return (
     <SaaSModal
       open={open}
-      onClose={onGoBack}
+      onClose={goBack}
       maxWidthClass="max-w-lg"
       preventClose={isSubmitting}
       closeOnBackdropClick={!isSubmitting}
@@ -84,7 +90,7 @@ export function SaleConfirmationModal({
         }
       />
 
-      <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-hidden px-5 py-4 text-xs">
+      <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5 py-4 text-xs">
         {/* Transaction Details */}
         <section className="shrink-0 rounded-xl border border-[#E2E8F0] bg-[#F0FDF4]/55 p-3">
           <div className="mb-2 text-[10.5px] font-semibold uppercase tracking-[0.04em] text-[#15803D]">
@@ -111,13 +117,13 @@ export function SaleConfirmationModal({
         </section>
 
         {/* Purchased Products (Internally Scrollable) */}
-        <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
+        <section className="flex min-h-28 flex-1 flex-col overflow-hidden rounded-xl border border-[#E2E8F0] bg-white">
           <div className="flex shrink-0 items-center justify-between border-b border-zinc-100 bg-zinc-50/80 px-3.5 py-2">
             <span className="text-[10.5px] font-semibold uppercase tracking-[0.04em] text-[#64748B]">
               Purchased Products
             </span>
             <span className="text-[11px] font-medium text-zinc-600 tabular-nums">
-              {formatKg(totalWeightKg)} total weight
+              {cartSummary}
             </span>
           </div>
 
@@ -136,7 +142,7 @@ export function SaleConfirmationModal({
                   <div className="mt-0.5 text-[11px] text-[#64748B] tabular-nums">
                     {formatSellingQty(line.quantity, line.sellingUnit, line.sellingType)} ×{' '}
                     {formatCurrency(line.unitPrice)}/{line.sellingUnit} ·{' '}
-                    {formatKg(line.weightKg)}
+                    {formatKg(line.weightKg, line.baseUnit)}
                   </div>
                 </div>
                 <span className="shrink-0 font-semibold text-[#1F2937] tabular-nums">
@@ -175,7 +181,7 @@ export function SaleConfirmationModal({
             <span>{formatCurrency(totalAmount)}</span>
           </div>
           <div className="flex justify-between pt-0.5 text-[#64748B]">
-            <span>Cash Tendered</span>
+            <span>{paymentMethod === 'Cash' ? 'Cash Tendered' : paymentMethod === 'Credit Terms' ? 'Paid now' : 'Payment amount'}</span>
             <span className="font-medium text-[#1F2937]">{formatCurrency(amountTendered)}</span>
           </div>
           <div className="flex justify-between text-emerald-700">
@@ -184,6 +190,11 @@ export function SaleConfirmationModal({
           </div>
         </section>
 
+        {approvalRequired && <label className="block text-sm font-medium">
+          Owner approval PIN
+          <input type="password" autoComplete="off" maxLength={6} inputMode="numeric" value={pin}
+            onChange={e => setPin(e.target.value)} className="mt-1 block w-full rounded-lg border border-slate-300 p-2" />
+        </label>}
         {errorMessage && (
           <div
             role="alert"
@@ -214,7 +225,7 @@ export function SaleConfirmationModal({
           variant="outline"
           size="sm"
           disabled={isSubmitting}
-          onClick={onGoBack}
+          onClick={goBack}
         >
           Go Back
         </Button>
@@ -223,10 +234,10 @@ export function SaleConfirmationModal({
           variant="primary"
           size="sm"
           isLoading={isSubmitting}
-          disabled={isSubmitting || lines.length === 0}
-          onClick={onConfirm}
+          disabled={isSubmitting || lines.length === 0 || (approvalRequired && pin.length !== 6)}
+          onClick={() => { onConfirm(pin); setPin(''); }}
         >
-          {isSubmitting ? 'Processing Sale…' : 'Confirm Sale'}
+          {isSubmitting ? 'Processing Sale…' : 'Complete sale'}
         </Button>
       </ModalFooter>
     </SaaSModal>

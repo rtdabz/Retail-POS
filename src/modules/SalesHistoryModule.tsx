@@ -1,3 +1,8 @@
+import { remainingSale, planReturn } from '../services/returns';
+import { allowsFractions } from '../data/units';
+import { EmptyRecords } from '../components/ui/EmptyRecords';
+import { quantitySummary } from '../utils/unitConversion';
+import { useAuth } from '../hooks/useAuth';
 import { CheckCircle2, Printer, RotateCcw } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { formatCurrency } from '../components/analytics';
@@ -7,7 +12,7 @@ import { AsyncStateBoundary } from '../components/ui/AsyncStateBoundary';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Card, CardDescription, CardHeader, CardTitle } from '../components/ui/Card';
-import { ConfirmModal } from '../components/ui/modal';
+import { FormModal } from '../components/ui/modal';
 import { Drawer } from '../components/ui/Drawer';
 import { Select } from '../components/ui/FormField';
 import { Pagination } from '../components/ui/Pagination';
@@ -43,6 +48,12 @@ export default function SalesHistoryModule({ onNotify }: SalesHistoryModuleProps
   const [page, setPage] = useState(1);
 
   const [selectedTx, setSelectedTx] = useState<PosTransaction | null>(null);
+  const role = useAuth()?.role;
+  const approvalRequired = role !== 'Owner';
+  const [returnQty, setReturnQty] = useState<string[]>([]);
+  const [voiding, setVoiding] = useState(false);
+  const [settling, setSettling] = useState(false);
+  const [pin, setPin] = useState('');
   const [refundTarget, setRefundTarget] = useState<PosTransaction | null>(null);
   const [reprintTx, setReprintTx] = useState<PosTransaction | null>(null);
 
@@ -66,12 +77,19 @@ export default function SalesHistoryModule({ onNotify }: SalesHistoryModuleProps
 
   const filteredRevenue = filteredTx
     .filter((t) => t.status !== 'Refunded')
-    .reduce((s, t) => s + t.amount, 0);
+    .reduce((s, t) => s + remainingSale(t).amount, 0);
   const completedCount = filteredTx.filter((t) => t.status === 'Completed').length;
   const pendingTotal = filteredTx
     .filter((t) => t.status === 'Pending')
-    .reduce((s, t) => s + t.amount, 0);
+    .reduce((s, t) => s + remainingSale(t).amount, 0);
 
+  const remaining = refundTarget && remainingSale(refundTarget);
+  const returning = refundTarget && !settling && !voiding;
+  let refundAmount: number | undefined;
+  if (returning) {
+    try { refundAmount = planReturn(refundTarget,returnQty.map(Number)).amount; }
+    catch { /* Invalid quantities disable submission. */ }
+  }
   const liveSelectedTx = selectedTx
     ? store.transactions.find((t) => t.id === selectedTx.id) ?? null
     : null;
@@ -132,8 +150,9 @@ export default function SalesHistoryModule({ onNotify }: SalesHistoryModuleProps
           </Select>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <StatTile label="Filtered Gross Total" value={formatCurrency(filteredRevenue)} />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <StatTile label="Sales including unpaid credit" value={formatCurrency(filteredRevenue)} />
+          <StatTile label="Paid sales" value={formatCurrency(filteredRevenue - pendingTotal)} />
           <StatTile label="Completed Receipts" value={completedCount} />
           <StatTile label="Pending Credit Balance" value={formatCurrency(pendingTotal)} />
         </div>
@@ -142,22 +161,20 @@ export default function SalesHistoryModule({ onNotify }: SalesHistoryModuleProps
           <CardHeader>
             <div>
               <CardTitle>Sales Receipts &amp; Shift Ledger</CardTitle>
-              <CardDescription>Click any receipt to inspect line items, settle credit, or refund</CardDescription>
+              <CardDescription>{role === 'Cashier' ? 'Your receipts only. Refunds and credit settlement require Owner approval.' : approvalRequired ? 'Branch receipts. Reversals and credit settlement require Owner approval.' : 'Inspect receipts, settle credit or refund a sale.'}</CardDescription>
             </div>
           </CardHeader>
 
           <div className="overflow-x-auto">
             {pagedTx.length === 0 ? (
-              <div className="flex h-44 items-center justify-center text-xs text-zinc-500">
-                No transactions match the selected filters.
-              </div>
+              <EmptyRecords noun="receipts" filtered={store.transactions.length > 0} reset={() => { setSearch(''); setStatusFilter('All'); setPage(1); setPaymentFilter('All'); }} />
             ) : (
               <table className="w-full border-collapse text-left">
                 <thead>
                   <tr className="border-b border-zinc-100 bg-zinc-50/60 text-[11px] font-semibold uppercase tracking-[0.04em] text-zinc-500">
                     <th className="py-2.5 pl-5 pr-3">Receipt</th>
                     <th className="px-3 py-2.5">Customer</th>
-                    <th className="px-3 py-2.5">Items &amp; Weight</th>
+                    <th className="px-3 py-2.5">Items &amp; Quantity</th>
                     <th className="px-3 py-2.5">Payment</th>
                     <th className="px-3 py-2.5">Status</th>
                     <th className="px-3 py-2.5 text-right">Amount</th>
@@ -172,7 +189,7 @@ export default function SalesHistoryModule({ onNotify }: SalesHistoryModuleProps
                       className="cursor-pointer transition-colors hover:bg-[#F0FDF4]"
                     >
                       <td className="whitespace-nowrap py-3 pl-5 pr-3 font-medium text-zinc-900 tabular-nums">
-                        <div>#{tx.receiptNo}</div>
+                        <div><button type="button" className="text-left font-semibold text-emerald-800 hover:underline" onClick={e => { e.stopPropagation(); setSelectedTx(tx); }}>#{tx.receiptNo}</button></div>
                         {tx.officialInvoiceNo && (
                           <div className="text-[11px] font-normal text-emerald-700">
                             BIR #{tx.officialInvoiceNo}
@@ -186,7 +203,7 @@ export default function SalesHistoryModule({ onNotify }: SalesHistoryModuleProps
                       <td className="max-w-[260px] px-3 py-3">
                         <div className="truncate text-xs text-zinc-700">{tx.itemsSummary}</div>
                         <div className="text-[11px] text-zinc-400 tabular-nums">
-                          {tx.totalWeightKg} kg · {tx.pricingTier}
+                          {quantitySummary(tx.lines)} · {tx.pricingTier}
                         </div>
                       </td>
                       <td className="whitespace-nowrap px-3 py-3 text-xs text-zinc-600">
@@ -203,7 +220,7 @@ export default function SalesHistoryModule({ onNotify }: SalesHistoryModuleProps
                           }
                           dot
                         >
-                          {tx.status}
+                          {tx.voided ? 'Voided' : tx.status}
                         </Badge>
                       </td>
                       <td className="whitespace-nowrap px-3 py-3 text-right font-semibold text-zinc-900 tabular-nums">
@@ -255,10 +272,7 @@ export default function SalesHistoryModule({ onNotify }: SalesHistoryModuleProps
                 <Button
                   size="sm"
                   variant="primary"
-                  onClick={() => {
-                    posStore.settleTransactionCredit(liveSelectedTx.id);
-                    onNotify?.(`Credit record #${liveSelectedTx.receiptNo} settled.`);
-                  }}
+                  onClick={() => { setSettling(true); setRefundTarget(liveSelectedTx); }}
                 >
                   <CheckCircle2 className="h-3.5 w-3.5" />
                   Mark Credit Settled
@@ -268,11 +282,17 @@ export default function SalesHistoryModule({ onNotify }: SalesHistoryModuleProps
                 <Button
                   size="sm"
                   variant="outline"
-                  onClick={() => setRefundTarget(liveSelectedTx)}
+                  onClick={() => { setReturnQty(remainingSale(liveSelectedTx).lines.map(l=>String(l.quantity)));
+                    setVoiding(false); setSettling(false); setRefundTarget(liveSelectedTx); }}
                 >
                   <RotateCcw className="h-3.5 w-3.5 text-rose-600" />
                   Issue Refund
                 </Button>
+              )}
+              {liveSelectedTx.status !== 'Refunded' && (
+                <Button size="sm" variant="outline" onClick={() => {
+                  setVoiding(true); setSettling(false); setRefundTarget(liveSelectedTx);
+                }}>Void sale</Button>
               )}
             </>
           )
@@ -280,10 +300,11 @@ export default function SalesHistoryModule({ onNotify }: SalesHistoryModuleProps
       >
         {liveSelectedTx && (
           <div className="space-y-4">
+            {!!liveSelectedTx.returns?.length && <p className="text-sm">Remaining after returns ? {formatCurrency(remainingSale(liveSelectedTx).amount)}</p>}
             <div className="grid grid-cols-2 gap-3 rounded-xl border border-zinc-200/80 bg-zinc-50/60 p-3.5 text-xs">
               <div>
                 <div className="text-[11px] text-zinc-400">Status</div>
-                <div className="mt-0.5 font-semibold text-zinc-900">{liveSelectedTx.status}</div>
+                <div className="mt-0.5 font-semibold text-zinc-900">{liveSelectedTx.voided ? 'Voided' : liveSelectedTx.status}</div>
               </div>
               <div>
                 <div className="text-[11px] text-zinc-400">Payment Method</div>
@@ -298,9 +319,9 @@ export default function SalesHistoryModule({ onNotify }: SalesHistoryModuleProps
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-zinc-400">Total Weight</div>
+                <div className="text-[11px] text-zinc-400">Total quantity</div>
                 <div className="mt-0.5 font-medium text-zinc-800 tabular-nums">
-                  {liveSelectedTx.totalWeightKg} kg
+                  {quantitySummary(liveSelectedTx.lines)}
                 </div>
               </div>
               <div>
@@ -342,7 +363,7 @@ export default function SalesHistoryModule({ onNotify }: SalesHistoryModuleProps
                       {line.sku} ·{' '}
                       {line.quantity.toLocaleString('en-US', { maximumFractionDigits: 2 })}{' '}
                       {line.sellingUnit} × {formatCurrency(line.unitPrice)}/{line.sellingUnit} ·{' '}
-                      {line.weightKg.toLocaleString('en-US', { maximumFractionDigits: 2 })} kg
+                      {line.weightKg.toLocaleString('en-US', { maximumFractionDigits: 2 })} {line.baseUnit ?? 'kg'}
                     </div>
                   </div>
                   <span className="font-semibold text-zinc-900 tabular-nums">
@@ -386,27 +407,37 @@ export default function SalesHistoryModule({ onNotify }: SalesHistoryModuleProps
         isReprint
       />
 
-      {/* Refund Confirmation Modal */}
-      <ConfirmModal
-        open={refundTarget !== null}
-        onClose={() => setRefundTarget(null)}
-        onConfirm={() => {
+      <FormModal open={Boolean(refundTarget)}
+        title={(settling ? 'Settle credit' : voiding ? 'Void sale and restore stock' : 'Refund and restore stock') + ' · ' + refundTarget?.receiptNo}
+        submitLabel={settling ? 'Mark settled' : voiding ? 'Confirm void' : 'Confirm refund'} submitVariant={settling ? 'primary' : 'danger'}
+        onClose={() => { setPin(''); setRefundTarget(null); }}
+        submitDisabled={(approvalRequired && pin.length !== 6) || (!!returning && refundAmount === undefined)}
+        onSubmit={async () => {
           if (!refundTarget) return;
-          posStore.refundTransaction(refundTarget.id);
-          onNotify?.(
-            `Transaction #${refundTarget.receiptNo} refunded and stock restored.`
-          );
+          setPin('');
+          if (settling) await posStore.settleTransactionCredit(refundTarget.id, pin);
+          else if (voiding) await posStore.voidTransaction(refundTarget.id, pin);
+          else await posStore.returnSaleItems(refundTarget.id, returnQty.map(Number), refundTarget.returns?.length ?? 0, pin);
           setRefundTarget(null);
-        }}
-        title={`Refund Transaction #${refundTarget?.receiptNo ?? ''}?`}
-        description="This will mark the record as Refunded and restore sold quantities back to warehouse stock."
-        tone="danger"
-        confirmLabel="Confirm Refund"
-      >
-        Refunding <strong>{formatCurrency(refundTarget?.amount ?? 0)}</strong> to{' '}
-        <strong>{refundTarget?.customer ?? ''}</strong> will restore{' '}
-        <strong>{refundTarget?.totalWeightKg ?? 0} kg</strong> of stock.
-      </ConfirmModal>
+          onNotify?.(settling ? 'Credit marked settled.' : voiding ? 'Sale voided and stock restored.' : 'Return recorded and stock restored.');
+        }}>
+        <p>{refundTarget?.customer} · {formatCurrency(remaining?.amount ?? 0)}</p>
+        {returning && remaining && <>
+          <p className="text-sm">Enter quantities to return. Use zero to keep an item on the sale.</p>
+          {remaining.lines.map((line,i)=>line.quantity>0 && <label className="block text-sm" key={i}>
+            {line.productName} ? up to {line.quantity} {line.sellingUnit}
+            <input className="mt-1 w-full rounded-lg border p-2" type="number" required min={0} max={line.quantity}
+              step={line.sellingType==='Retail' && allowsFractions(line.sellingUnit) ? 0.01 : 1}
+              value={returnQty[i] ?? ''} onChange={e=>setReturnQty(returnQty.map((q,j)=>i===j ? e.target.value : q))}/>
+          </label>)}
+          <p className="font-medium">{refundAmount === undefined ? 'Check return quantities.' :
+            'Return amount ? ' + formatCurrency(refundAmount)}</p>
+        </>}
+        {approvalRequired && <label className="block text-sm">Owner approval PIN
+          <input className="mt-2 w-full rounded-lg border p-2" autoComplete="off" inputMode="numeric"
+            type="password" maxLength={6} value={pin} onChange={e => setPin(e.target.value)} />
+        </label>}
+      </FormModal>
     </AsyncStateBoundary>
   );
 }

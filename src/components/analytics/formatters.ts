@@ -1,5 +1,5 @@
 export function formatCurrency(value: number, decimals = 2): string {
-  return `$${value.toLocaleString('en-US', {
+  return `₱${value.toLocaleString('en-US', {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
   })}`;
@@ -8,9 +8,9 @@ export function formatCurrency(value: number, decimals = 2): string {
 export function formatCurrencyCompact(value: number): string {
   if (Math.abs(value) >= 1000) {
     const thousands = value / 1000;
-    return `$${thousands.toFixed(thousands % 1 === 0 ? 0 : 1)}k`;
+    return `₱${thousands.toFixed(thousands % 1 === 0 ? 0 : 1)}k`;
   }
-  return `$${Math.round(value)}`;
+  return `₱${Math.round(value)}`;
 }
 
 export function formatPercent(value: number, decimals = 0): string {

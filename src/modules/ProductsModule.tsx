@@ -1,3 +1,12 @@
+import { FormModal } from '../components/ui/modal';
+import { FormField, Select } from '../components/ui/FormField';
+import type { CatalogChoice } from '../services/workspace';
+import { packContents } from '../utils/unitConversion';
+import { useRecordArchive } from '../components/ui/useRecordArchive';
+import { EmptyRecords } from '../components/ui/EmptyRecords';
+import type { Product } from '../types/pos';
+import type { NavItemId } from '../types/dashboard';
+import { CategoryFilter } from '../components/ui/CategoryFilter';
 import { Edit2, Plus, Power } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { formatCurrency } from '../components/analytics';
@@ -6,8 +15,6 @@ import { AsyncStateBoundary } from '../components/ui/AsyncStateBoundary';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Card, CardDescription, CardHeader, CardTitle } from '../components/ui/Card';
-import { FormModal } from '../components/ui/modal';
-import { FormField, Input, Select } from '../components/ui/FormField';
 import { Pagination } from '../components/ui/Pagination';
 import { SearchInput } from '../components/ui/SearchInput';
 import { SegmentedControl } from '../components/ui/SegmentedControl';
@@ -16,34 +23,17 @@ import { useAsyncQuery } from '../hooks/useAsyncQuery';
 import { usePosStore } from '../hooks/usePosStore';
 import { fetchModuleBootstrap } from '../services/dashboardService';
 import { posStore } from '../services/posStore';
-import type { Product, ProductCategory } from '../types/pos';
-import { formatKg, formatSackEquivalent, roundCurrency, roundKg } from '../utils/unitConversion';
+import { formatKg, formatSackEquivalent } from '../utils/unitConversion';
 
 interface ProductsModuleProps {
+  onNavigate: (id: NavItemId) => void;
+  onEditProduct: (id: string) => void;
   onNotify?: (message: string) => void;
 }
 
-type CategoryFilter = 'All' | ProductCategory;
 type StatusFilter = 'All' | 'Active' | 'Inactive';
 
-interface ProductFormState {
-  sku: string;
-  barcode: string;
-  name: string;
-  category: ProductCategory;
-  retailUnit: string;
-  wholesaleUnit: string;
-  packSize: string;
-  sackWeightKg: string;
-  retailPrice: string;
-  wholesalePrice: string;
-  stockKg: string;
-  reorderPointKg: string;
-  supplierId: string;
-  warehouseBin: string;
-}
-
-export default function ProductsModule({ onNotify }: ProductsModuleProps) {
+export default function ProductsModule({ onNotify, onNavigate, onEditProduct }: ProductsModuleProps) {
   const store = usePosStore();
 
   const { status, error, isRefetching, refetch } = useAsyncQuery({
@@ -53,28 +43,14 @@ export default function ProductsModule({ onNotify }: ProductsModuleProps) {
   });
 
   const [search, setSearch] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('All');
+  const [categoryFilter, setCategoryFilter] = useState<string>('All');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('All');
   const [page, setPage] = useState(1);
 
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
-  const [formErrors, setFormErrors] = useState<Partial<Record<keyof ProductFormState, string>>>({});
-  const [form, setForm] = useState<ProductFormState>({
-    sku: '',
-    barcode: '',
-    name: '',
-    category: 'Rice',
-    retailUnit: 'kg',
-    wholesaleUnit: 'sack',
-    packSize: '25 kg sack',
-    sackWeightKg: '25',
-    retailPrice: '',
-    wholesalePrice: '',
-    stockKg: '0',
-    reorderPointKg: String(store.settings.defaultReorderPoint),
-    supplierId: store.suppliers[0]?.id ?? '',
-    warehouseBin: 'Bay A-01',
+  const [deactivated, setDeactivated] = useState<Product | null>(null);
+  const { archiveMenu, archiveAction } = useRecordArchive('products', message => {
+    setSearch(''); setPage(1); setCategoryFilter('All'); setStatusFilter('All'); setDeactivated(null);
+    onNotify?.(message);
   });
 
   const filteredProducts = useMemo(() => {
@@ -86,6 +62,8 @@ export default function ProductsModule({ onNotify }: ProductsModuleProps) {
       if (!q) return true;
       return (
         p.name.toLowerCase().includes(q) ||
+        p.category.toLowerCase().includes(q) ||
+        p.subcategory?.toLowerCase().includes(q) ||
         p.sku.toLowerCase().includes(q) ||
         p.barcode.toLowerCase().includes(q)
       );
@@ -95,138 +73,9 @@ export default function ProductsModule({ onNotify }: ProductsModuleProps) {
   const pageSize = 7;
   const pagedProducts = filteredProducts.slice((page - 1) * pageSize, page * pageSize);
 
-  const riceCount = store.products.filter((p) => p.category === 'Rice').length;
-  const feedCount = store.products.filter((p) => p.category === 'Feeds').length;
+  const categoryCount = new Set(store.products.map(p => p.category)).size;
+  const subcategoryCount = new Set(store.products.map(p => p.subcategory).filter(Boolean)).size;
   const activeCount = store.products.filter((p) => p.active).length;
-
-  const openCreateDrawer = () => {
-    setEditingProduct(null);
-    setFormErrors({});
-    setForm({
-      sku: '',
-      barcode: '',
-      name: '',
-      category: 'Rice',
-      retailUnit: 'kg',
-      wholesaleUnit: 'sack',
-      packSize: '25 kg sack',
-      sackWeightKg: '25',
-      retailPrice: '',
-      wholesalePrice: '',
-      stockKg: '0',
-      reorderPointKg: String(store.settings.defaultReorderPoint),
-      supplierId: store.suppliers[0]?.id ?? '',
-      warehouseBin: 'Bay A-01',
-    });
-    setDrawerOpen(true);
-  };
-
-  const openEditDrawer = (product: Product) => {
-    setEditingProduct(product);
-    setFormErrors({});
-    setForm({
-      sku: product.sku,
-      barcode: product.barcode,
-      name: product.name,
-      category: product.category,
-      retailUnit: product.retailUnit,
-      wholesaleUnit: product.wholesaleUnit,
-      packSize: product.packSize,
-      sackWeightKg: String(product.sackWeightKg),
-      retailPrice: String(product.retailPrice),
-      wholesalePrice: String(product.wholesalePrice),
-      stockKg: String(product.stockKg),
-      reorderPointKg: String(product.reorderPointKg),
-      supplierId: product.supplierId,
-      warehouseBin: product.warehouseBin,
-    });
-    setDrawerOpen(true);
-  };
-
-  const handleSave = (e: React.FormEvent) => {
-    e.preventDefault();
-    const errors: Partial<Record<keyof ProductFormState, string>> = {};
-
-    if (!form.sku.trim()) errors.sku = 'SKU is required.';
-    if (!form.barcode.trim()) errors.barcode = 'Barcode is required.';
-    if (!form.name.trim()) errors.name = 'Product name is required.';
-    if (!form.retailUnit.trim()) errors.retailUnit = 'Retail unit is required.';
-    if (!form.wholesaleUnit.trim()) errors.wholesaleUnit = 'Wholesale unit is required.';
-
-    const sackWeight = Number(form.sackWeightKg);
-    if (!Number.isFinite(sackWeight) || sackWeight <= 0) {
-      errors.sackWeightKg = 'Sack weight (kg) must be > 0.';
-    }
-
-    const retail = Number(form.retailPrice);
-    if (!Number.isFinite(retail) || retail <= 0) errors.retailPrice = 'Enter valid retail price.';
-
-    const wholesale = Number(form.wholesalePrice);
-    if (!Number.isFinite(wholesale) || wholesale <= 0) {
-      errors.wholesalePrice = 'Enter valid wholesale price.';
-    }
-
-    const reorderKg = Number(form.reorderPointKg);
-    if (!Number.isFinite(reorderKg) || reorderKg < 0) {
-      errors.reorderPointKg = 'Reorder threshold (kg) cannot be negative.';
-    }
-
-    const duplicateSku = store.products.some(
-      (p) => p.sku.toLowerCase() === form.sku.trim().toLowerCase() && p.id !== editingProduct?.id
-    );
-    if (duplicateSku) errors.sku = 'This SKU already exists.';
-
-    if (Object.keys(errors).length > 0) {
-      setFormErrors(errors);
-      return;
-    }
-
-    const cleanRetailUnit = form.retailUnit.trim();
-    const cleanWholesaleUnit = form.wholesaleUnit.trim();
-    const derivedPackSize =
-      form.packSize.trim() || `${roundKg(sackWeight)} kg ${cleanWholesaleUnit}`;
-
-    if (editingProduct) {
-      posStore.updateProduct(editingProduct.id, {
-        sku: form.sku.trim().toUpperCase(),
-        barcode: form.barcode.trim(),
-        name: form.name.trim(),
-        category: form.category,
-        retailUnit: cleanRetailUnit,
-        wholesaleUnit: cleanWholesaleUnit,
-        packSize: derivedPackSize,
-        sackWeightKg: roundKg(sackWeight),
-        retailPrice: roundCurrency(retail),
-        wholesalePrice: roundCurrency(wholesale),
-        reorderPointKg: roundKg(reorderKg),
-        supplierId: form.supplierId,
-        warehouseBin: form.warehouseBin.trim() || 'Bay A-01',
-      });
-      onNotify?.(`Updated product ${form.name.trim()}.`);
-    } else {
-      const initialStockKg = Math.max(0, roundKg(Number(form.stockKg) || 0));
-      posStore.addProduct({
-        sku: form.sku.trim().toUpperCase(),
-        barcode: form.barcode.trim(),
-        name: form.name.trim(),
-        category: form.category,
-        retailUnit: cleanRetailUnit,
-        wholesaleUnit: cleanWholesaleUnit,
-        packSize: derivedPackSize,
-        sackWeightKg: roundKg(sackWeight),
-        retailPrice: roundCurrency(retail),
-        wholesalePrice: roundCurrency(wholesale),
-        stockKg: initialStockKg,
-        reorderPointKg: roundKg(reorderKg),
-        supplierId: form.supplierId,
-        warehouseBin: form.warehouseBin.trim() || 'Bay A-01',
-        active: true,
-      });
-      onNotify?.(`Added new SKU ${form.sku.trim().toUpperCase()}.`);
-    }
-
-    setDrawerOpen(false);
-  };
 
   return (
     <AsyncStateBoundary
@@ -248,18 +97,8 @@ export default function ProductsModule({ onNotify }: ProductsModuleProps) {
               }}
               placeholder="Search SKU, barcode, or product name…"
             />
-            <SegmentedControl
-              options={[
-                { id: 'All', label: 'All' },
-                { id: 'Rice', label: 'Rice' },
-                { id: 'Feeds', label: 'Feeds' },
-              ]}
-              value={categoryFilter}
-              onChange={(val) => {
-                setCategoryFilter(val);
-                setPage(1);
-              }}
-              size="xs"
+            <CategoryFilter value={categoryFilter}
+              onChange={value => { setCategoryFilter(value); setPage(1); }}
             />
             <SegmentedControl
               options={[
@@ -276,10 +115,17 @@ export default function ProductsModule({ onNotify }: ProductsModuleProps) {
             />
           </div>
 
-          <Button variant="primary" size="sm" onClick={openCreateDrawer}>
-            <Plus className="h-3.5 w-3.5" />
-            Add Product
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {archiveMenu}
+            <AddFromCatalog key={store.branchId} branchName={store.settings.branchName} onAdded={name => {
+              setSearch(''); setPage(1); setCategoryFilter('All'); setStatusFilter('All');
+              onNotify?.(name + ' added to ' + store.settings.branchName + '.');
+            }} />
+            <Button variant="primary" size="sm" onClick={() => onNavigate('add-product')}>
+              <Plus className="h-3.5 w-3.5" />
+              Add Product
+            </Button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -288,18 +134,19 @@ export default function ProductsModule({ onNotify }: ProductsModuleProps) {
             value={activeCount}
             trailing={<Badge variant="success">{store.products.length} total</Badge>}
           />
-          <StatTile
-            label="Rice Varieties"
-            value={riceCount}
-            trailing={<Badge variant="brand">10kg–50kg</Badge>}
-          />
-          <StatTile
-            label="Feed Formulations"
-            value={feedCount}
-            trailing={<Badge variant="neutral">Poultry · Hog · Aqua</Badge>}
-          />
+          <StatTile label="Categories in use" value={categoryCount} />
+          <StatTile label="Subcategories in use" value={subcategoryCount} />
         </div>
 
+        {deactivated && !store.products.find(p => p.id === deactivated.id)?.active && (
+          <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+            <span>{deactivated.name} is hidden from checkout.</span>
+            <Button size="sm" onClick={async () => {
+              try { await posStore.updateProduct(deactivated.id, { active: true }); } catch { return; }
+              setDeactivated(null);
+            }}>Undo</Button>
+          </div>
+        )}
         <Card className="overflow-hidden">
           <CardHeader>
             <div>
@@ -310,18 +157,16 @@ export default function ProductsModule({ onNotify }: ProductsModuleProps) {
 
           <div className="overflow-x-auto">
             {pagedProducts.length === 0 ? (
-              <div className="flex h-48 items-center justify-center text-xs text-zinc-500">
-                No products match your filters.
-              </div>
+              <EmptyRecords noun="products" filtered={store.products.length > 0} reset={() => { setSearch(''); setCategoryFilter('All'); setPage(1); setStatusFilter('All'); }} create={() => onNavigate('add-product')} action="Add first product" />
             ) : (
               <table className="w-full border-collapse text-left">
                 <thead>
                   <tr className="border-b border-zinc-100 bg-zinc-50/60 text-[11px] font-semibold uppercase tracking-[0.04em] text-zinc-500">
                     <th className="py-2.5 pl-5 pr-3">SKU</th>
-                    <th className="px-3 py-2.5">Product &amp; Stock (Base kg)</th>
+                    <th className="px-3 py-2.5">Product &amp; Stock</th>
                     <th className="px-3 py-2.5">Category</th>
-                    <th className="px-3 py-2.5 text-right">Retail (per kg)</th>
-                    <th className="px-3 py-2.5 text-right">Wholesale (per sack)</th>
+                    <th className="px-3 py-2.5 text-right">Retail</th>
+                    <th className="px-3 py-2.5 text-right">Wholesale</th>
                     <th className="px-3 py-2.5">Status</th>
                     <th className="py-2.5 pl-3 pr-5 text-right">Actions</th>
                   </tr>
@@ -335,13 +180,14 @@ export default function ProductsModule({ onNotify }: ProductsModuleProps) {
                       <td className="px-3 py-3">
                         <div className="font-medium text-zinc-900">{prod.name}</div>
                         <div className="text-[11px] text-zinc-500 tabular-nums">
-                          {formatKg(prod.stockKg)} ({formatSackEquivalent(prod.stockKg, prod.sackWeightKg, prod.wholesaleUnit)}) · #{prod.barcode} · {prod.warehouseBin}
+                          {formatKg(prod.stockKg, prod.retailUnit)} ({prod.netWeightKg ? formatKg(prod.stockKg * prod.netWeightKg) : formatSackEquivalent(prod.stockKg, prod.sackWeightKg, prod.wholesaleUnit)}) · #{prod.barcode} · {prod.warehouseBin}
                         </div>
                       </td>
                       <td className="px-3 py-3">
                         <Badge variant={prod.category === 'Rice' ? 'brand' : 'neutral'}>
                           {prod.category}
                         </Badge>
+                        {prod.subcategory && <span className="block text-xs text-slate-500">{prod.subcategory}</span>}
                       </td>
                       <td className="px-3 py-3 text-right tabular-nums">
                         <div className="font-semibold text-zinc-900">
@@ -353,11 +199,11 @@ export default function ProductsModule({ onNotify }: ProductsModuleProps) {
                           {formatCurrency(prod.wholesalePrice)} / {prod.wholesaleUnit}
                         </div>
                         <div className="text-[11px] text-zinc-500">
-                          {prod.sackWeightKg} kg ·{' '}
+                          {packContents(prod)} ·{' '}
                           {formatCurrency(
-                            prod.sackWeightKg > 0 ? prod.wholesalePrice / prod.sackWeightKg : 0
+                            prod.sackWeightKg > 0 ? prod.wholesalePrice / (prod.netWeightKg ?? prod.sackWeightKg) : 0
                           )}
-                          /kg
+                          /{prod.netWeightKg ? 'kg' : prod.retailUnit}
                         </div>
                       </td>
                       <td className="px-3 py-3">
@@ -370,7 +216,7 @@ export default function ProductsModule({ onNotify }: ProductsModuleProps) {
                           <Button
                             size="sm"
                             variant="ghost"
-                            onClick={() => openEditDrawer(prod)}
+                            onClick={() => onEditProduct(prod.id)}
                             aria-label={`Edit ${prod.name}`}
                           >
                             <Edit2 className="h-3.5 w-3.5" />
@@ -378,17 +224,21 @@ export default function ProductsModule({ onNotify }: ProductsModuleProps) {
                           </Button>
                           <button
                             type="button"
-                            onClick={() => {
-                              posStore.updateProduct(prod.id, { active: !prod.active });
+                            onClick={async () => {
+                              try { await posStore.updateProduct(prod.id, { active: !prod.active }); } catch { return; }
+                              setDeactivated(prod.active ? prod : null);
+                              setPage(1);
                               onNotify?.(
                                 `${prod.name} marked ${prod.active ? 'inactive' : 'active'}.`
                               );
                             }}
-                            title={prod.active ? 'Deactivate SKU' : 'Activate SKU'}
+                            aria-label={(prod.active ? 'Hide from checkout · ' : 'Show in checkout · ') + prod.name}
+                            title={prod.active ? 'Deactivate and hide from checkout' : 'Activate SKU'}
                             className="rounded-md p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 cursor-pointer"
                           >
                             <Power className="h-3.5 w-3.5" />
                           </button>
+                          {archiveAction(prod)}
                         </div>
                       </td>
                     </tr>
@@ -406,216 +256,48 @@ export default function ProductsModule({ onNotify }: ProductsModuleProps) {
           />
         </Card>
       </div>
-
-      <FormModal
-        open={drawerOpen}
-        onClose={() => setDrawerOpen(false)}
-        onSubmit={handleSave}
-        title={editingProduct ? `Edit ${editingProduct.name}` : 'Add New Product'}
-        description="Configure SKU, barcode, pack unit, and retail/wholesale pricing."
-        size="lg"
-        closeOnBackdropClick={false}
-        submitLabel={editingProduct ? 'Save Changes' : 'Create Product'}
-      >
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <FormField label="SKU" htmlFor="prod-sku" required error={formErrors.sku}>
-            <Input
-              id="prod-sku"
-              value={form.sku}
-              hasError={Boolean(formErrors.sku)}
-              onChange={(e) => setForm({ ...form, sku: e.target.value })}
-              placeholder="RIC-JAS-50"
-            />
-          </FormField>
-          <FormField label="Barcode" htmlFor="prod-barcode" required error={formErrors.barcode}>
-            <Input
-              id="prod-barcode"
-              value={form.barcode}
-              hasError={Boolean(formErrors.barcode)}
-              onChange={(e) => setForm({ ...form, barcode: e.target.value })}
-              placeholder="4800010010501"
-            />
-          </FormField>
-        </div>
-
-        <FormField label="Product Name" htmlFor="prod-name" required error={formErrors.name}>
-          <Input
-            id="prod-name"
-            value={form.name}
-            hasError={Boolean(formErrors.name)}
-            onChange={(e) => setForm({ ...form, name: e.target.value })}
-            placeholder="Jasmine Fragrant Rice"
-          />
-        </FormField>
-
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <FormField label="Category" htmlFor="prod-category">
-            <Select
-              id="prod-category"
-              value={form.category}
-              onChange={(e) =>
-                setForm({ ...form, category: e.target.value as ProductCategory })
-              }
-            >
-              <option value="Rice">Rice</option>
-              <option value="Feeds">Feeds</option>
-            </Select>
-          </FormField>
-
-          <FormField label="Base / Retail Unit" htmlFor="prod-retail-unit" required error={formErrors.retailUnit}>
-            <Input
-              id="prod-retail-unit"
-              value={form.retailUnit}
-              hasError={Boolean(formErrors.retailUnit)}
-              onChange={(e) => setForm({ ...form, retailUnit: e.target.value })}
-              placeholder="kg"
-            />
-          </FormField>
-
-          <FormField label="Wholesale Unit" htmlFor="prod-wholesale-unit" required error={formErrors.wholesaleUnit}>
-            <Input
-              id="prod-wholesale-unit"
-              value={form.wholesaleUnit}
-              hasError={Boolean(formErrors.wholesaleUnit)}
-              onChange={(e) => {
-                const nextUnit = e.target.value;
-                setForm((prev) => ({
-                  ...prev,
-                  wholesaleUnit: nextUnit,
-                  packSize: `${prev.sackWeightKg || '25'} kg ${nextUnit || 'sack'}`,
-                }));
-              }}
-              placeholder="sack"
-            />
-          </FormField>
-        </div>
-
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <FormField
-            label="Sack / Bag Capacity (kg)"
-            htmlFor="prod-weight"
-            required
-            error={formErrors.sackWeightKg}
-            hint="Kilograms deducted per 1 wholesale unit sold."
-          >
-            <Input
-              id="prod-weight"
-              type="number"
-              step="0.5"
-              min="0.5"
-              value={form.sackWeightKg}
-              hasError={Boolean(formErrors.sackWeightKg)}
-              onChange={(e) => {
-                const nextWeight = e.target.value;
-                setForm((prev) => ({
-                  ...prev,
-                  sackWeightKg: nextWeight,
-                  packSize: `${nextWeight || '25'} kg ${prev.wholesaleUnit || 'sack'}`,
-                }));
-              }}
-            />
-          </FormField>
-
-          <FormField label="Pack Label" htmlFor="prod-pack">
-            <Input
-              id="prod-pack"
-              value={form.packSize}
-              onChange={(e) => setForm({ ...form, packSize: e.target.value })}
-              placeholder="50 kg sack"
-            />
-          </FormField>
-        </div>
-
-        <div className="space-y-3 rounded-xl border border-zinc-200/80 bg-zinc-50/60 p-3.5">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-            Independent Selling Prices
-          </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <FormField
-              label={`Retail Price ($ / ${form.retailUnit || 'kg'})`}
-              htmlFor="prod-retail"
-              required
-              error={formErrors.retailPrice}
-            >
-              <Input
-                id="prod-retail"
-                type="number"
-                step="0.01"
-                value={form.retailPrice}
-                hasError={Boolean(formErrors.retailPrice)}
-                onChange={(e) => setForm({ ...form, retailPrice: e.target.value })}
-              />
-            </FormField>
-            <FormField
-              label={`Wholesale Price ($ / ${form.wholesaleUnit || 'sack'})`}
-              htmlFor="prod-wholesale"
-              required
-              error={formErrors.wholesalePrice}
-              hint={
-                Number(form.wholesalePrice) > 0 && Number(form.sackWeightKg) > 0
-                  ? `Approx. ${formatCurrency(Number(form.wholesalePrice) / Number(form.sackWeightKg))}/kg at ${form.sackWeightKg} kg capacity`
-                  : 'Set independently from retail price.'
-              }
-            >
-              <Input
-                id="prod-wholesale"
-                type="number"
-                step="0.01"
-                value={form.wholesalePrice}
-                hasError={Boolean(formErrors.wholesalePrice)}
-                onChange={(e) => setForm({ ...form, wholesalePrice: e.target.value })}
-              />
-            </FormField>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          {!editingProduct && (
-            <FormField label="Opening Stock (kg)" htmlFor="prod-stock">
-              <Input
-                id="prod-stock"
-                type="number"
-                min="0"
-                step="0.5"
-                value={form.stockKg}
-                onChange={(e) => setForm({ ...form, stockKg: e.target.value })}
-              />
-            </FormField>
-          )}
-          <FormField label="Reorder Threshold (kg)" htmlFor="prod-reorder" required error={formErrors.reorderPointKg}>
-            <Input
-              id="prod-reorder"
-              type="number"
-              min="0"
-              step="1"
-              value={form.reorderPointKg}
-              hasError={Boolean(formErrors.reorderPointKg)}
-              onChange={(e) => setForm({ ...form, reorderPointKg: e.target.value })}
-            />
-          </FormField>
-          <FormField label="Warehouse Bin" htmlFor="prod-bin">
-            <Input
-              id="prod-bin"
-              value={form.warehouseBin}
-              onChange={(e) => setForm({ ...form, warehouseBin: e.target.value })}
-            />
-          </FormField>
-        </div>
-
-        <FormField label="Primary Supplier" htmlFor="prod-supplier">
-          <Select
-            id="prod-supplier"
-            value={form.supplierId}
-            onChange={(e) => setForm({ ...form, supplierId: e.target.value })}
-          >
-            {store.suppliers.map((sup) => (
-              <option key={sup.id} value={sup.id}>
-                {sup.name}
-              </option>
-            ))}
-          </Select>
-        </FormField>
-      </FormModal>
     </AsyncStateBoundary>
   );
+}
+
+function AddFromCatalog({ branchName, onAdded }: { branchName: string; onAdded: (name: string) => void }) {
+  const [choices, setChoices] = useState<CatalogChoice[]>();
+  const [selected, setSelected] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const product = choices?.find(p => p.id === selected);
+  async function loadChoices() {
+    setLoading(true);
+    setError('');
+    setSelected('');
+    try {
+      setChoices(await posStore.availableProducts());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load the catalog.');
+    } finally {
+      setLoading(false);
+    }
+  }
+  return <>
+    <Button variant="outline" size="sm" isLoading={loading} onClick={loadChoices}>Add from catalog</Button>
+    <FormModal open={!!choices || !!error} title={'Add to ' + branchName} error={error}
+      onClose={() => { setChoices(undefined); setError(''); }}
+      submitLabel="Add to branch" submitDisabled={!product}
+      onSubmit={async () => {
+        if (!product) return;
+        await posStore.assignProduct(product.id);
+        setChoices(undefined);
+        onAdded(product.name);
+      }}>
+      {choices?.length ? (
+        <FormField label="Catalog product" htmlFor="catalog-product"
+          hint="This branch starts with zero stock. Prices and product details are shared.">
+          <Select id="catalog-product" value={selected} onChange={e => setSelected(e.target.value)}>
+            <option disabled value="">Choose a product</option>
+            {choices.map(p => <option key={p.id} value={p.id}>{p.sku} - {p.name} ({p.packSize})</option>)}
+          </Select>
+        </FormField>
+      ) : choices && <p>No other active products are available. Use Add Product to create a new SKU.</p>}
+    </FormModal>
+  </>;
 }

@@ -1,3 +1,5 @@
+import { useRecordArchive } from '../components/ui/useRecordArchive';
+import { EmptyRecords } from '../components/ui/EmptyRecords';
 import { Building2, Mail, Phone, Plus } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { SuppliersSkeleton } from '../components/skeletons';
@@ -48,6 +50,11 @@ export default function SuppliersModule({ onNotify }: SuppliersModuleProps) {
   const [leadTimeDays, setLeadTimeDays] = useState('2');
   const [formError, setFormError] = useState<string | null>(null);
 
+  const { archiveMenu, archiveAction } = useRecordArchive('suppliers', message => {
+    setSearch(''); setPage(1); setSpecialty('All');
+    onNotify?.(message);
+  });
+
   const filteredSuppliers = useMemo(() => {
     const q = search.trim().toLowerCase();
     return store.suppliers.filter((s) => {
@@ -71,20 +78,20 @@ export default function SuppliersModule({ onNotify }: SuppliersModuleProps) {
       ).toFixed(1)
     : '0';
 
-  const handleSaveSupplier = (e: React.FormEvent) => {
+  const handleSaveSupplier = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !contactPerson.trim() || !phone.trim()) {
       setFormError('Supplier name, contact person, and phone are required.');
       return;
     }
 
-    const sup = posStore.addSupplier({
+    const sup = await posStore.addSupplier({
       name: name.trim(),
       specialty: specInput,
       contactPerson: contactPerson.trim(),
       phone: phone.trim(),
       email: email.trim() || '—',
-      address: address.trim() || 'Regional Depot',
+      address: address.trim(),
       leadTimeDays: Math.max(1, Number(leadTimeDays) || 2),
       status: 'Active',
     });
@@ -97,6 +104,18 @@ export default function SuppliersModule({ onNotify }: SuppliersModuleProps) {
     setEmail('');
     setAddress('');
     setFormError(null);
+  };
+
+  const openCreate = () => {
+    setFormError(null);
+    setName('');
+    setContactPerson('');
+    setPhone('');
+    setEmail('');
+    setAddress('');
+    setSpecInput('Rice Mills');
+    setLeadTimeDays('2');
+    setModalOpen(true);
   };
 
   return (
@@ -123,7 +142,7 @@ export default function SuppliersModule({ onNotify }: SuppliersModuleProps) {
               options={[
                 { id: 'All', label: 'All' },
                 { id: 'Rice Mills', label: 'Rice Mills' },
-                { id: 'Feed Manufacturers', label: 'Feeds' },
+                { id: 'Food Manufacturers', label: 'Manufacturers' },
                 { id: 'Agri Distributors', label: 'Distributors' },
               ]}
               value={specialty}
@@ -135,17 +154,17 @@ export default function SuppliersModule({ onNotify }: SuppliersModuleProps) {
             />
           </div>
 
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={() => {
-              setFormError(null);
-              setModalOpen(true);
-            }}
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Add Supplier
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {archiveMenu}
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={openCreate}
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Add Supplier
+            </Button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -175,9 +194,11 @@ export default function SuppliersModule({ onNotify }: SuppliersModuleProps) {
                   <th className="px-3 py-2.5">Phone / Email</th>
                   <th className="px-3 py-2.5 text-right">Lead Time</th>
                   <th className="py-2.5 pl-3 pr-5 text-right">Status</th>
+                  {<th className="px-3 py-2.5 text-right">Action</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E2E8F0]/80 text-[13px]">
+                {!pagedSuppliers.length && <tr><td colSpan={10}><EmptyRecords noun="suppliers" filtered={store.suppliers.length > 0} reset={() => { setSearch(''); setSpecialty('All'); setPage(1); }} create={openCreate} action="Add supplier" /></td></tr>}
                 {pagedSuppliers.map((sup) => (
                   <tr
                     key={sup.id}
@@ -185,7 +206,7 @@ export default function SuppliersModule({ onNotify }: SuppliersModuleProps) {
                     className="cursor-pointer transition-colors hover:bg-[#F0FDF4]"
                   >
                     <td className="py-3 pl-5 pr-3">
-                      <div className="font-medium text-zinc-900">{sup.name}</div>
+                      <div className="font-medium text-zinc-900"><button type="button" className="text-left font-semibold text-emerald-800 hover:underline" onClick={e => { e.stopPropagation(); setProfileSupplier(sup); }}>{sup.name}</button></div>
                       <div className="text-[11px] text-zinc-500">{sup.address}</div>
                     </td>
                     <td className="px-3 py-3">
@@ -206,6 +227,7 @@ export default function SuppliersModule({ onNotify }: SuppliersModuleProps) {
                         {sup.status}
                       </Badge>
                     </td>
+                    {<td className="px-3 py-3 text-right">{archiveAction(sup)}</td>}
                   </tr>
                 ))}
               </tbody>
@@ -260,7 +282,7 @@ export default function SuppliersModule({ onNotify }: SuppliersModuleProps) {
                         </div>
                       </div>
                       <Badge variant={p.stockKg <= p.reorderPointKg ? 'warning' : 'success'}>
-                        {p.stockKg.toLocaleString('en-US', { maximumFractionDigits: 2 })} kg in stock
+                        {p.stockKg.toLocaleString('en-US', { maximumFractionDigits: 2 })} {p.retailUnit} in stock
                       </Badge>
                     </div>
                   ))}
@@ -278,7 +300,7 @@ export default function SuppliersModule({ onNotify }: SuppliersModuleProps) {
         }}
         onSubmit={handleSaveSupplier}
         title="Add New Supplier"
-        description="Register a rice mill, feed manufacturer, or wholesale distributor."
+        description="Register a rice mill, food manufacturer, or wholesale distributor."
         size="md"
         submitLabel="Save Supplier"
         error={formError}
@@ -294,7 +316,7 @@ export default function SuppliersModule({ onNotify }: SuppliersModuleProps) {
               onChange={(e) => setSpecInput(e.target.value as Supplier['specialty'])}
             >
               <option value="Rice Mills">Rice Mills</option>
-              <option value="Feed Manufacturers">Feed Manufacturers</option>
+              <option value="Food Manufacturers">Food Manufacturers</option>
               <option value="Agri Distributors">Agri Distributors</option>
             </Select>
           </FormField>

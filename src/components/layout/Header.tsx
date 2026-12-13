@@ -1,3 +1,4 @@
+import { RegisterTools } from './RegisterTools';
 import {
   AlertTriangle,
   Bell,
@@ -17,11 +18,14 @@ import { usePosStore } from '../../hooks/usePosStore';
 import { canAccessNav } from '../../services/authService';
 import type { NavItemId, NotificationItem } from '../../types/dashboard';
 import { AnimatedPopover } from '../ui/AnimatedPopover';
+import { DetailsModal } from '../ui/modal';
+import { ReceiptDocumentModal } from '../receipts/ReceiptDocumentModal';
+import { formatCurrency } from '../analytics';
 import { Avatar } from '../ui/Avatar';
 
 interface HeaderProps {
   activeNav: NavItemId;
-  onSelectNav: (id: NavItemId) => void;
+  onSelectNav: (id: NavItemId, sku?: string) => void;
   notifications: NotificationItem[];
   onMarkAllRead: () => void;
   onLogout: () => void;
@@ -36,7 +40,14 @@ export function Header({
 }: HeaderProps) {
   const store = usePosStore();
   const session = useAuth();
-  const activeRole = session?.role ?? 'Manager';
+  const activeRole = session?.role ?? 'Cashier';
+  const [preview, setPreview] = useState<{ kind: 'product' | 'receipt' | 'customer'; id: string }>();
+  const product = preview?.kind === 'product' && canAccessNav(activeRole, 'inventory')
+    ? store.products.find(p => p.id === preview.id) : undefined;
+  const customer = preview?.kind === 'customer' && canAccessNav(activeRole, 'customers')
+    ? store.customers.find(c => c.id === preview.id) : undefined;
+  const receipt = preview?.kind === 'receipt' && canAccessNav(activeRole, 'sales-history')
+    ? store.transactions.find(t => t.id === preview.id) : undefined;
   const [searchQuery, setSearchQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -59,12 +70,18 @@ export function Header({
     }).format(new Date());
   }, []);
 
+  function focusSearch() {
+    setSearchFocused(true);
+    requestAnimationFrame(() => searchInputRef.current?.focus());
+  }
+
   // Keyboard shortcut Ctrl+K / Cmd+K to focus global search
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
+      if (document.querySelector('[role="dialog"]')) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        searchInputRef.current?.focus();
+        focusSearch();
       }
       if (e.key === 'Escape') {
         setSearchFocused(false);
@@ -97,54 +114,64 @@ export function Header({
 
   const searchResults = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return { products: [], receipts: [], pages: [] };
+    if (!q) return { customers: [], products: [], receipts: [], pages: [] };
 
     const pages = NAV_ITEMS.filter(
       (n) => canAccessNav(activeRole, n.id) && n.label.toLowerCase().includes(q)
     ).slice(0, 3);
-    const products = store.products
+    const customers = canAccessNav(activeRole, 'customers')
+      ? store.customers.filter(c => c.name.toLowerCase().includes(q) || c.phone.includes(q)).slice(0, 3) : [];
+    const products = (canAccessNav(activeRole, 'inventory') ? store.products : [])
       .filter(
         (p) =>
           p.name.toLowerCase().includes(q) ||
+          p.category.toLowerCase().includes(q) ||
+          p.subcategory?.toLowerCase().includes(q) ||
           p.sku.toLowerCase().includes(q) ||
           p.barcode.toLowerCase().includes(q)
       )
       .slice(0, 3);
-    const receipts = store.transactions
+    const receipts = (canAccessNav(activeRole, 'sales-history') ? store.transactions : [])
       .filter(
         (t) =>
-          t.receiptNo.toLowerCase().includes(q) || t.customer.toLowerCase().includes(q)
+          t.receiptNo.toLowerCase().includes(q) || t.officialInvoiceNo?.toLowerCase().includes(q) || t.customer.toLowerCase().includes(q)
       )
       .slice(0, 3);
 
-    return { pages, products, receipts };
-  }, [searchQuery, store.products, store.transactions]);
+    return { pages, products, receipts, customers };
+  }, [activeRole, searchQuery, store.customers, store.products, store.transactions]);
 
   const hasResults =
+    searchResults.customers.length > 0 ||
     searchResults.pages.length > 0 ||
     searchResults.products.length > 0 ||
     searchResults.receipts.length > 0;
 
   return (
-    <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center justify-between gap-4 border-b border-[#E2E8F0] bg-white px-6">
+    <header className="sticky top-0 z-20 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-1 border-b border-[#E2E8F0] bg-white px-2 py-1 sm:px-4 [-webkit-app-region:drag]">
       {/* Left: Breadcrumb & Page Title */}
       <div className="flex min-w-0 items-center gap-3">
         <div key={currentNav.id} className="min-w-0 animate-saas-fade">
-          <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#64748B]">
-            <span>Workspace</span>
+          <div className="hidden sm:flex items-center gap-1.5 text-[11px] font-medium text-[#64748B]">
+            <span className="truncate">{store.branchOptions?.find(b => b.id === store.branchId)?.active === false ? 'Read only' : store.settings.branchName}</span>
             <span>/</span>
-            <span className="text-[#15803D]">{currentNav.label}</span>
+            <span className="shrink-0 text-[#15803D]">{store.settings.registerId}</span>
           </div>
           <h1 className="truncate text-[15px] font-semibold tracking-[-0.015em] text-[#1F2937]">
-            {currentNav.label}
+            {activeRole === 'Cashier' && activeNav === 'inventory' ? 'Stock Lookup' : currentNav.label}
           </h1>
         </div>
       </div>
 
       {/* Right: Search, Date, Notifications, User Profile */}
-      <div className="flex items-center gap-2.5">
+      <div className="flex items-center gap-1 sm:gap-2 [-webkit-app-region:no-drag]">
         {/* Global Search */}
-        <div ref={searchContainerRef} className="relative hidden md:block">
+        <button type="button" className="rounded-lg p-2 md:hidden" aria-label="Open search" onClick={focusSearch}>
+          <Search className="size-5" />
+        </button>
+        <div ref={searchContainerRef} className={searchFocused
+          ? 'absolute inset-x-2 top-2 z-30 rounded-lg bg-white md:relative md:inset-auto'
+          : 'relative hidden md:block'}>
           <div className="relative flex items-center">
             <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[#64748B]" />
             <input
@@ -152,10 +179,20 @@ export function Header({
               type="text"
               value={searchQuery}
               onFocus={() => setSearchFocused(true)}
+              onKeyDown={event => {
+                if (event.key === 'ArrowDown' || event.key === 'Enter') {
+                  const first = searchContainerRef.current?.querySelector<HTMLButtonElement>('[data-hits] button');
+                  if (first) {
+                    event.preventDefault();
+                    if (event.key === 'Enter') first.click();
+                    else first.focus();
+                  }
+                }
+              }}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search products, receipts, customers..."
+              placeholder={canAccessNav(activeRole, 'sales-history') ? 'Find products, receipts, customers' : 'Find products or pages'}
               aria-label="Global search"
-              className="h-8 w-64 rounded-lg border border-[#E2E8F0] bg-[#F0FDF4]/60 pl-8 pr-14 text-xs text-[#1F2937] placeholder:text-[#64748B]/80 transition-[width,border-color,background-color,box-shadow] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none focus:w-80 focus:border-[#16A34A] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#16A34A]/15 lg:w-72"
+              className="h-10 w-full md:w-44 lg:w-56 rounded-lg border border-[#E2E8F0] bg-[#F0FDF4]/60 pl-8 pr-14 text-xs text-[#1F2937] placeholder:text-[#64748B]/80 transition-[width,border-color,background-color,box-shadow] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none md:focus:w-52 xl:focus:w-64 focus:border-[#16A34A] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#16A34A]/15 lg:w-72"
             />
             <kbd className="pointer-events-none absolute right-2 hidden rounded border border-[#E2E8F0] bg-white px-1.5 py-0.5 font-sans text-[10px] font-medium text-[#64748B] sm:inline-block">
               Ctrl K
@@ -164,14 +201,14 @@ export function Header({
 
           <AnimatedPopover
             open={searchFocused && searchQuery.trim().length > 0}
-            className="absolute right-0 mt-1.5 w-80 rounded-xl border border-zinc-200 bg-white p-2 shadow-lg"
+            className="absolute left-0 mt-1.5 max-h-[70dvh] overflow-y-auto w-full md:w-80 rounded-xl border border-zinc-200 bg-white p-2 shadow-lg"
           >
             {!hasResults ? (
               <div className="px-3 py-4 text-center text-xs text-zinc-500">
                 No matches for &ldquo;{searchQuery}&rdquo;
               </div>
             ) : (
-              <div className="space-y-2">
+              <div data-hits className="space-y-2">
                 {searchResults.pages.length > 0 && (
                   <div>
                     <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
@@ -205,7 +242,7 @@ export function Header({
                         key={prod.id}
                         type="button"
                         onClick={() => {
-                          onSelectNav('products');
+                          setPreview({ kind: 'product', id: prod.id });
                           setSearchFocused(false);
                           setSearchQuery('');
                         }}
@@ -216,13 +253,24 @@ export function Header({
                           <span className="truncate font-medium text-zinc-900">{prod.name}</span>
                         </div>
                         <span className="ml-2 shrink-0 text-[11px] tabular-nums text-zinc-500">
-                          {prod.stockKg.toLocaleString('en-US', { maximumFractionDigits: 2 })} kg left
+                          {prod.stockKg.toLocaleString('en-US', { maximumFractionDigits: 2 })} {prod.retailUnit} left
                         </span>
                       </button>
                     ))}
                   </div>
                 )}
 
+                {searchResults.customers.length > 0 && <div>
+                  <div className="px-2 py-1 text-xs font-medium text-slate-500">Customers</div>
+                  {searchResults.customers.map(c => (
+                    <button key={c.id} className="flex w-full justify-between gap-2 rounded-lg p-2 text-left text-sm hover:bg-slate-100"
+                      onClick={() => {
+                        setPreview({ kind: 'customer', id: c.id });
+                        setSearchFocused(false);
+                        setSearchQuery('');
+                      }}>{c.name}<span className="text-xs text-slate-500">{c.type}</span></button>
+                  ))}
+                </div>}
                 {searchResults.receipts.length > 0 && (
                   <div>
                     <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
@@ -233,7 +281,7 @@ export function Header({
                         key={tx.id}
                         type="button"
                         onClick={() => {
-                          onSelectNav('sales-history');
+                          setPreview({ kind: 'receipt', id: tx.id });
                           setSearchFocused(false);
                           setSearchQuery('');
                         }}
@@ -244,7 +292,7 @@ export function Header({
                           <span className="ml-1.5 text-zinc-500">· {tx.customer}</span>
                         </div>
                         <span className="ml-2 shrink-0 font-medium tabular-nums text-zinc-900">
-                          ${tx.amount.toFixed(2)}
+                          ₱{tx.amount.toFixed(2)}
                         </span>
                       </button>
                     ))}
@@ -255,8 +303,9 @@ export function Header({
           </AnimatedPopover>
         </div>
 
+        <RegisterTools />
         {/* Current Date Pill */}
-        <div className="hidden items-center gap-1.5 rounded-lg border border-zinc-200/80 bg-zinc-50/70 px-2.5 py-1.5 text-xs font-medium text-zinc-600 lg:flex">
+        <div className="hidden items-center gap-1.5 rounded-lg border border-zinc-200/80 bg-zinc-50/70 px-2.5 py-1.5 text-xs font-medium text-zinc-600 2xl:flex">
           <Calendar className="h-3.5 w-3.5 text-zinc-400" />
           <span className="tabular-nums">{formattedDate}</span>
         </div>
@@ -264,7 +313,7 @@ export function Header({
         <div className="hidden h-5 w-px bg-zinc-200 sm:block" />
 
         {/* Notification Bell */}
-        <div ref={notifRef} className="relative">
+        {activeRole === 'Owner' && <div ref={notifRef} className="relative">
           <button
             type="button"
             onClick={() => {
@@ -328,7 +377,12 @@ export function Header({
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-start justify-between gap-2">
-                      <p className="text-xs font-medium text-zinc-900">{item.title}</p>
+                      <button type="button" className="text-left text-xs font-semibold text-emerald-800 hover:underline"
+                        onClick={() => {
+                          const product = store.products.find(p => p.id === item.id);
+                          if (product) onSelectNav('inventory', product.sku);
+                          setNotifOpen(false);
+                        }}>{item.title} · View stock</button>
                       {item.unread && (
                         <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-600" />
                       )}
@@ -342,7 +396,7 @@ export function Header({
               ))}
             </div>
           </AnimatedPopover>
-        </div>
+        </div>}
 
         {/* User Avatar & Profile Dropdown */}
         <div ref={profileRef} className="relative">
@@ -355,13 +409,13 @@ export function Header({
             aria-expanded={profileOpen}
             className="flex items-center gap-2 rounded-lg border border-zinc-200/80 bg-white py-1 pl-1.5 pr-2 transition-[background-color,transform] duration-150 hover:bg-zinc-50 active:scale-[0.985] motion-reduce:active:scale-100 cursor-pointer"
           >
-            <Avatar initials={session?.initials ?? 'ES'} size="sm" />
-            <div className="hidden text-left sm:block">
+            <Avatar initials={session?.initials ?? 'RD'} size="sm" />
+            <div className="hidden text-left xl:block">
               <div className="text-xs font-medium leading-none text-zinc-900">
-                {session?.name ?? 'Elena Santos'}
+                {session?.name ?? 'Operator'}
               </div>
               <div className="mt-0.5 text-[10px] leading-none text-zinc-500">
-                {session?.role ?? 'Manager'}
+                {session?.role ?? 'Cashier'}
               </div>
             </div>
             <ChevronDown
@@ -377,18 +431,20 @@ export function Header({
           >
             <div className="border-b border-zinc-100 px-2.5 py-2">
               <div className="text-xs font-semibold text-zinc-900">
-                {session?.name ?? 'Elena Santos'}
+                {session?.name ?? 'Operator'}
               </div>
               <div className="text-[11px] text-zinc-500">
-                {session?.email ?? 'elena@riceandfeeds.pos'}
+                {session?.email}
               </div>
               <div className="mt-1.5 inline-flex items-center gap-1.5 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
-                Shift Active · {session?.assignedRegister ?? 'Register 01'}
+                {store.shifts?.some(s => !s.closed && s.userId === session?.userId) ? 'Shift open' : 'Signed in'} · {session?.assignedRegister ?? 'Register 01'}
               </div>
             </div>
 
             <div className="py-1">
+              {activeRole === 'Owner' && <button className="w-full rounded-lg px-2.5 py-2 text-left text-xs hover:bg-slate-100"
+                onClick={() => { onSelectNav('ai-assistant'); setProfileOpen(false); }}>AI Assistant</button>}
               {canAccessNav(activeRole, 'users') && (
                 <button
                   type="button"
@@ -399,7 +455,7 @@ export function Header({
                   className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-zinc-700 transition-colors hover:bg-zinc-100 cursor-pointer"
                 >
                   <User className="h-3.5 w-3.5 text-zinc-400" />
-                  User Management
+                  Staff & permissions
                 </button>
               )}
               {canAccessNav(activeRole, 'settings') && (
@@ -433,6 +489,22 @@ export function Header({
           </AnimatedPopover>
         </div>
       </div>
+      <DetailsModal open={Boolean(product || customer)} onClose={() => setPreview(undefined)}
+        title={product?.name ?? customer?.name} description={product?.sku ?? customer?.type}>
+        {product && <div className="space-y-2 text-sm tabular-nums">
+          <p>{product.category} · {product.packSize} · {product.active ? 'Active' : 'Inactive'}</p>
+          <p>Available stock · {product.stockKg} {product.retailUnit}</p>
+          <p>Retail · {formatCurrency(product.retailPrice)} / {product.retailUnit}</p>
+          <p>Wholesale · {formatCurrency(product.wholesalePrice)} / {product.wholesaleUnit}</p>
+        </div>}
+        {customer && <div className="space-y-2 text-sm tabular-nums">
+          <p>{customer.phone} {customer.email}</p>
+          <p>{customer.ordersCount} orders · {formatCurrency(customer.totalSpent)} total</p>
+          <p>Outstanding credit · {formatCurrency(customer.creditBalance)}</p>
+        </div>}
+      </DetailsModal>
+      <ReceiptDocumentModal isReprint transaction={receipt ?? null} settings={store.settings}
+        primaryActionLabel="Close" onClose={() => setPreview(undefined)} />
     </header>
   );
 }

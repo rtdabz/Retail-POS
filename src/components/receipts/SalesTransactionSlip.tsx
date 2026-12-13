@@ -94,11 +94,11 @@ export function SalesTransactionSlip({
               </div>
               <div className="flex justify-between gap-2 text-[10px] tabular-nums">
                 <span className="text-zinc-700">
-                  {formatSellingQty(line.quantity, line.sellingUnit, line.sellingType)} × $
-                  {line.unitPrice.toFixed(2)}/{line.sellingUnit} ({formatKg(line.weightKg)})
+                  {formatSellingQty(line.quantity, line.sellingUnit, line.sellingType)} × ₱
+                  {line.unitPrice.toFixed(2)}/{line.sellingUnit} ({formatKg(line.weightKg, line.baseUnit)})
                 </span>
                 <span className="shrink-0 font-semibold text-zinc-950">
-                  ${line.lineTotal.toFixed(2)}
+                  ₱{line.lineTotal.toFixed(2)}
                 </span>
               </div>
             </div>
@@ -110,15 +110,15 @@ export function SalesTransactionSlip({
       <section className="mt-2.5 space-y-1 border-b border-dashed border-zinc-300 pb-2 text-[10.5px] tabular-nums">
         <div className="flex justify-between">
           <span className="text-zinc-700">Subtotal</span>
-          <span>${transaction.subtotal.toFixed(2)}</span>
+          <span>₱{transaction.subtotal.toFixed(2)}</span>
         </div>
         <div className="flex justify-between">
           <span className="text-zinc-700">Discounts</span>
-          <span>-${discountAmount.toFixed(2)}</span>
+          <span>-₱{discountAmount.toFixed(2)}</span>
         </div>
         <div className="flex justify-between border-t border-zinc-300 pt-1 text-[12px] font-bold text-zinc-950">
           <span>TOTAL AMOUNT</span>
-          <span>${transaction.amount.toFixed(2)}</span>
+          <span>₱{transaction.amount.toFixed(2)}</span>
         </div>
 
         <div className="pt-1.5 text-[10px]">
@@ -128,11 +128,11 @@ export function SalesTransactionSlip({
           </div>
           <div className="flex justify-between">
             <span className="text-zinc-600">Amount Tendered</span>
-            <span>${transaction.amountTendered.toFixed(2)}</span>
+            <span>₱{transaction.amountTendered.toFixed(2)}</span>
           </div>
           <div className="flex justify-between">
             <span className="text-zinc-600">Change</span>
-            <span>${transaction.changeDue.toFixed(2)}</span>
+            <span>₱{transaction.changeDue.toFixed(2)}</span>
           </div>
         </div>
       </section>

@@ -49,7 +49,7 @@
     --rf-warning: #D97706;
 
     /* Semantic Surface Variables (Dark-Mode Ready) */
-    --bg-workspace: var(--rf-soft-green);
+    --bg-workspace: #F5F7F8;
     --bg-surface: var(--rf-surface);
     --bg-sidebar: var(--rf-deep-forest);
     --border-subtle: var(--rf-border);
@@ -139,6 +139,28 @@
   }
 }
 
+@keyframes saas-hero-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes saas-preview-enter {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 .animate-saas-page {
   animation: saas-page-enter var(--duration-page) var(--ease-saas) both;
 }
@@ -149,6 +171,14 @@
 
 .animate-saas-card {
   animation: saas-card-enter var(--duration-base) var(--ease-saas) both;
+}
+
+.animate-saas-hero {
+  animation: saas-hero-enter 420ms var(--ease-saas) both;
+}
+
+.animate-saas-preview {
+  animation: saas-preview-enter 520ms var(--ease-saas) 90ms both;
 }
 
 /* Smooth accordion / expandable row transition using CSS Grid */
@@ -169,6 +199,13 @@
 .saas-collapse-inner {
   overflow: hidden;
   min-height: 0;
+  visibility: hidden;
+  transition: visibility 0s linear var(--duration-base);
+}
+
+.saas-collapse[data-open="true"] .saas-collapse-inner {
+  visibility: visible;
+  transition-delay: 0s;
 }
 
 .skeleton-surface {
@@ -209,7 +246,9 @@
 
   .animate-saas-page,
   .animate-saas-fade,
-  .animate-saas-card {
+  .animate-saas-card,
+  .animate-saas-hero,
+  .animate-saas-preview {
     animation: none !important;
   }
 
@@ -276,4 +315,56 @@
     color: #000000 !important;
     box-shadow: none !important;
   }
+}
+
+/* Use available workspace width, including when the rail is expanded. */
+.register-layout {
+  container: register / inline-size;
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  gap: 1rem;
+}
+.register-catalog { flex: 1; }
+.register-order { flex: 0 0 clamp(340px, 33%, 440px); }
+.register-products { grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr)); }
+.register-layout :is(.register-toggle, .register-back) { display: none; }
+.register-layout button:focus-visible, header button:focus-visible, aside button:focus-visible {
+  outline: 2px solid var(--rf-primary-green);
+  outline-offset: -2px;
+}
+aside button:focus-visible { outline-color: white; }
+.register-catalog > div:first-child { max-height: 45%; overflow-y: auto; }
+.register-catalog button { min-height: 36px; }
+.register-products button { min-height: 40px; }
+.register-order > section { overflow-y: auto; }
+.register-order > section > div:last-child { min-height: 285px; }
+@container register (width < 820px) {
+  .register-order, .register-layout[data-order="true"] .register-catalog { display: none; }
+  .register-layout[data-order="true"] .register-order { display: block; flex: 1; }
+  .register-layout .register-back { display: inline-flex; }
+  .register-layout[data-order="false"] .register-toggle {
+    display: flex;
+    position: absolute;
+    bottom: 0;
+    width: 100%;
+    min-height: 44px;
+  }
+  .register-catalog { margin-bottom: 54px; }
+}
+@media (pointer: coarse) {
+  .register-layout button, [role="dialog"] button { min-height: 44px; }
+}
+
+.register-catalog nav { padding: 0.5rem 0.75rem; gap: 0.5rem; }
+.register-catalog nav, .register-order { font-variant-numeric: tabular-nums; }
+@container register (width < 520px) {
+  .register-catalog nav > span, .register-catalog nav > div > div { display: none; }
+  .register-catalog nav > div { width: 100%; justify-content: space-between; }
+  .register-order > section > div { padding-inline: 0.625rem; }
+}
+@media (max-height: 520px) {
+  .register-catalog { overflow-y: auto; }
+  .register-catalog > :nth-child(2) { min-height: 250px; }
 }

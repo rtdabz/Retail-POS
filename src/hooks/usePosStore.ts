@@ -6,3 +6,8 @@ import type { PosStoreState } from '../types/pos';
 export function usePosStore(): PosStoreState {
   return useSyncExternalStore(posStore.subscribe, posStore.getState, posStore.getState);
 }
+
+/** Historical reports, warehouse balances and owner archive lists need retained records. */
+export function useAllRecords(): PosStoreState {
+  return useSyncExternalStore(posStore.subscribe, posStore.getAllRecords, posStore.getAllRecords);
+}

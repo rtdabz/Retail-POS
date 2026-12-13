@@ -1,3 +1,5 @@
+import { packContents } from '../utils/unitConversion';
+import { EmptyRecords } from '../components/ui/EmptyRecords';
 import { PackageCheck, Plus } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { formatCurrency } from '../components/analytics';
@@ -20,12 +22,13 @@ import type { PurchaseOrder } from '../types/pos';
 import { formatKg, formatSellingQty } from '../utils/unitConversion';
 
 interface PurchasesModuleProps {
+  onNavigate: (page: 'suppliers' | 'add-product') => void;
   onNotify?: (message: string) => void;
 }
 
 type PoFilter = 'All' | PurchaseOrder['status'];
 
-export default function PurchasesModule({ onNotify }: PurchasesModuleProps) {
+export default function PurchasesModule({ onNotify, onNavigate }: PurchasesModuleProps) {
   const store = usePosStore();
 
   const { status, error, isRefetching, refetch } = useAsyncQuery({
@@ -41,13 +44,20 @@ export default function PurchasesModule({ onNotify }: PurchasesModuleProps) {
   const [createOpen, setCreateOpen] = useState(false);
   const [inspectPo, setInspectPo] = useState<PurchaseOrder | null>(null);
 
-  const [supplierId, setSupplierId] = useState(store.suppliers[0]?.id ?? '');
-  const [productId, setProductId] = useState(store.products[0]?.id ?? '');
-  const [orderedQty, setOrderedQty] = useState('25');
-  const [unitCost, setUnitCost] = useState('22.00');
-  const [expectedDate, setExpectedDate] = useState('Nov 28, 2026');
+  const [supplierId, setSupplierId] = useState('');
+  const [productId, setProductId] = useState('');
+  const [orderedQty, setOrderedQty] = useState('');
+  const [unitCost, setUnitCost] = useState('');
+  const [expectedDate, setExpectedDate] = useState('');
   const [notes, setNotes] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
+
+  const [delivery, setDelivery] = useState<PurchaseOrder | null>(null);
+  const [counts, setCounts] = useState<string[]>([]);
+  const remaining = delivery?.lines.map(line => line.orderedQty - line.receivedQty) ?? [];
+  const totalPacks = counts.reduce((sum, q) => sum + Number(q), 0);
+  const invalidDelivery = totalPacks <= 0 || counts.some((q, i) =>
+    q === '' || !Number.isSafeInteger(Number(q)) || Number(q) < 0 || Number(q) > remaining[i]);
 
   const filteredOrders = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -74,19 +84,19 @@ export default function PurchasesModule({ onNotify }: PurchasesModuleProps) {
     );
   const openValue = store.purchaseOrders
     .filter((p) => p.status !== 'Received')
-    .reduce((sum, po) => sum + po.totalCost, 0);
+    .reduce((sum, po) => sum + po.lines.reduce((subtotal, l) => subtotal + (l.orderedQty - l.receivedQty) * l.unitCost, 0), 0);
 
-  const handleCreatePo = (e: React.FormEvent) => {
+  const handleCreatePo = async (e: React.FormEvent) => {
     e.preventDefault();
     const qty = Number(orderedQty);
     const cost = Number(unitCost);
 
-    if (!supplierId || !productId || !Number.isFinite(qty) || qty <= 0 || !Number.isFinite(cost) || cost <= 0) {
-      setFormError('Select a supplier/product and enter valid positive quantity and cost.');
+    if (!supplierId || !productId || !Number.isInteger(qty) || qty <= 0 || !Number.isFinite(cost) || cost <= 0) {
+      setFormError('Select a supplier/product and enter a whole pack quantity and positive cost.');
       return;
     }
 
-    const po = posStore.createPurchaseOrder({
+    const po = await posStore.createPurchaseOrder({
       supplierId,
       expectedDate: expectedDate.trim() || 'Next Delivery',
       notes: notes.trim() || undefined,
@@ -96,6 +106,17 @@ export default function PurchasesModule({ onNotify }: PurchasesModuleProps) {
     onNotify?.(`Purchase Order #${po.poNumber} created.`);
     setCreateOpen(false);
     setFormError(null);
+  };
+
+  const openCreate = () => {
+    setFormError(null);
+    setSupplierId('');
+    setProductId('');
+    setOrderedQty('');
+    setUnitCost('');
+    setExpectedDate('');
+    setNotes('');
+    setCreateOpen(true);
   };
 
   return (
@@ -137,10 +158,7 @@ export default function PurchasesModule({ onNotify }: PurchasesModuleProps) {
           <Button
             variant="primary"
             size="sm"
-            onClick={() => {
-              setFormError(null);
-              setCreateOpen(true);
-            }}
+            onClick={openCreate}
           >
             <Plus className="h-3.5 w-3.5" />
             New Purchase Order
@@ -150,7 +168,7 @@ export default function PurchasesModule({ onNotify }: PurchasesModuleProps) {
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <StatTile label="Open Purchase Orders" value={openOrdersCount} />
           <StatTile label="Units Awaiting Delivery" value={incomingUnits} />
-          <StatTile label="Open PO Value" value={formatCurrency(openValue)} />
+          <StatTile label="Value awaiting delivery" value={formatCurrency(openValue)} />
         </div>
 
         <Card className="overflow-hidden">
@@ -163,9 +181,7 @@ export default function PurchasesModule({ onNotify }: PurchasesModuleProps) {
 
           <div className="overflow-x-auto">
             {pagedOrders.length === 0 ? (
-              <div className="flex h-44 items-center justify-center text-xs text-zinc-500">
-                No purchase orders found.
-              </div>
+              <EmptyRecords noun="purchase orders" filtered={store.purchaseOrders.length > 0} reset={() => { setSearch(''); setStatusFilter('All'); setPage(1); }} create={openCreate} action="Create purchase order" />
             ) : (
               <table className="w-full border-collapse text-left">
                 <thead>
@@ -187,7 +203,7 @@ export default function PurchasesModule({ onNotify }: PurchasesModuleProps) {
                       className="cursor-pointer transition-colors hover:bg-[#F0FDF4]"
                     >
                       <td className="whitespace-nowrap py-3 pl-5 pr-3 font-medium text-zinc-900 tabular-nums">
-                        #{po.poNumber}
+                        <button type="button" className="font-semibold text-emerald-800 hover:underline" onClick={e => { e.stopPropagation(); setInspectPo(po); }}>#{po.poNumber}</button>
                       </td>
                       <td className="px-3 py-3">
                         <div className="font-medium text-zinc-900">{po.supplierName}</div>
@@ -225,10 +241,8 @@ export default function PurchasesModule({ onNotify }: PurchasesModuleProps) {
                             size="sm"
                             variant="outline"
                             onClick={() => {
-                              posStore.receivePurchaseOrder(po.id);
-                              onNotify?.(
-                                `Received remaining stock for #${po.poNumber} into warehouse.`
-                              );
+                              setDelivery(po);
+                              setCounts(po.lines.map(l => String(l.orderedQty - l.receivedQty)));
                             }}
                           >
                             <PackageCheck className="h-3.5 w-3.5 text-emerald-600" />
@@ -262,17 +276,20 @@ export default function PurchasesModule({ onNotify }: PurchasesModuleProps) {
         }}
         onSubmit={handleCreatePo}
         title="Create Purchase Order"
-        description="Order rice sacks or feed bags from a registered supplier."
+        description="Order products from a registered supplier."
         size="md"
-        submitLabel="Submit PO"
+        submitLabel="Create order" submitDisabled={!store.products.length || !store.suppliers.length}
         error={formError}
       >
+        {!store.suppliers.length && <Button type="button" onClick={() => onNavigate('suppliers')}>Add a supplier first</Button>}
+        {!store.products.length && <Button type="button" onClick={() => onNavigate('add-product')}>Add a product first</Button>}
         <FormField label="Supplier" htmlFor="po-supplier" required>
           <Select
             id="po-supplier"
             value={supplierId}
             onChange={(e) => setSupplierId(e.target.value)}
           >
+            <option value="" disabled>Choose a supplier</option>
             {store.suppliers.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name} ({s.leadTimeDays}d lead time)
@@ -285,18 +302,23 @@ export default function PurchasesModule({ onNotify }: PurchasesModuleProps) {
           <Select
             id="po-product"
             value={productId}
-            onChange={(e) => setProductId(e.target.value)}
+            onChange={e => {
+              const item = store.products.find(p => p.id === e.target.value);
+              setProductId(e.target.value);
+              setUnitCost(item?.unitCost?.toString() ?? '');
+            }}
           >
+            <option value="" disabled>Choose a product</option>
             {store.products.map((p) => (
               <option key={p.id} value={p.id}>
-                {p.name} ({p.sku} · Stock: {formatKg(p.stockKg)} · {p.sackWeightKg} kg/{p.wholesaleUnit})
+                {p.name} ({p.sku} · Stock: {formatKg(p.stockKg, p.retailUnit)} · {packContents(p)}/{p.wholesaleUnit})
               </option>
             ))}
           </Select>
         </FormField>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <FormField label="Order Quantity" htmlFor="po-qty" required>
+          <FormField label={`Order quantity (${store.products.find(p => p.id === productId)?.wholesaleUnit ?? 'packs'})`} htmlFor="po-qty" required>
             <Input
               id="po-qty"
               type="number"
@@ -305,7 +327,7 @@ export default function PurchasesModule({ onNotify }: PurchasesModuleProps) {
               onChange={(e) => setOrderedQty(e.target.value)}
             />
           </FormField>
-          <FormField label="Unit Cost ($)" htmlFor="po-cost" required>
+          <FormField label="Cost per pack (₱)" htmlFor="po-cost" required>
             <Input
               id="po-cost"
               type="number"
@@ -317,9 +339,12 @@ export default function PurchasesModule({ onNotify }: PurchasesModuleProps) {
           </FormField>
         </div>
 
+        <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm font-semibold text-emerald-900">
+          Order total · {formatCurrency(Number(orderedQty) * Number(unitCost))}
+        </p>
         <FormField label="Expected Delivery Date" htmlFor="po-expected">
           <Input
-            id="po-expected"
+            id="po-expected" type="date"
             value={expectedDate}
             onChange={(e) => setExpectedDate(e.target.value)}
           />
@@ -334,6 +359,34 @@ export default function PurchasesModule({ onNotify }: PurchasesModuleProps) {
             placeholder="Optional delivery instructions…"
           />
         </FormField>
+      </FormModal>
+
+      <FormModal open={!!delivery} onClose={() => setDelivery(null)}
+        title={'Receive stock · ' + delivery?.poNumber}
+        description={delivery?.supplierName}
+        submitDisabled={invalidDelivery}
+        submitLabel={invalidDelivery ? 'Confirm delivery' :
+          (totalPacks === remaining.reduce((sum, n) => sum + n, 0) ? 'Receive all ' : 'Receive ') +
+          totalPacks + (totalPacks === 1 ? ' pack' : ' packs')}
+        onSubmit={async () => {
+          if (!delivery || invalidDelivery) return;
+          await posStore.receivePurchaseOrder(delivery.id, counts.map(Number), delivery.lines.map(l => l.receivedQty));
+          setDelivery(null);
+          onNotify?.('Delivery recorded for ' + delivery.poNumber);
+        }}>
+        <p className="text-sm">Check the packs delivered today. Enter zero for missing items. The balance stays open.</p>
+        {delivery?.lines.map((line, i) => {
+          const product = store.products.find(p => p.id === line.productId);
+          const capacity = line.capacity ?? product?.sackWeightKg ?? 1;
+          const unit = line.wholesaleUnit ?? product?.wholesaleUnit ?? 'pack';
+          return <FormField key={i} label={line.productName + ' · ' + line.sku + ' (' + unit + ')'} htmlFor={'received-' + i}
+            hint={remaining[i] + ' remaining · ' + formatKg(Number(counts[i]) * capacity, product?.retailUnit) + ' to add'}>
+            <Input id={'received-' + i} type="number" required min={0} max={remaining[i]} step={1}
+              disabled={!remaining[i]} value={counts[i]}
+              onChange={e => setCounts(counts.map((q, j) => i === j ? e.target.value : q))} />
+          </FormField>;
+        })}
+        {invalidDelivery && <p role="alert" className="text-sm text-red-700">Enter whole packs within the remaining balance. Receive at least one pack.</p>}
       </FormModal>
 
       <DetailsModal
@@ -353,15 +406,15 @@ export default function PurchasesModule({ onNotify }: PurchasesModuleProps) {
             <div className="divide-y divide-zinc-100 rounded-lg border border-zinc-200/80">
               {inspectPo.lines.map((line) => {
                 const prod = store.products.find((p) => p.id === line.productId);
-                const unitName = prod?.wholesaleUnit ?? 'unit';
-                const weightPerUnit = prod?.sackWeightKg ?? 0;
+                const unitName = line.wholesaleUnit ?? prod?.wholesaleUnit ?? 'unit';
+                const weightPerUnit = line.capacity ?? prod?.sackWeightKg ?? 0;
                 return (
                   <div key={line.productId} className="flex items-center justify-between p-3 text-xs">
                     <div>
                       <div className="font-medium text-zinc-900">{line.productName}</div>
                       <div className="text-[11px] text-zinc-500">
                         {line.sku} · {formatCurrency(line.unitCost)} / {unitName}
-                        {weightPerUnit > 0 ? ` (${weightPerUnit} kg/${unitName})` : ''}
+                        {weightPerUnit > 0 ? ` (${weightPerUnit} ${prod?.retailUnit}/${unitName})` : ''}
                       </div>
                     </div>
                     <div className="text-right tabular-nums">
@@ -371,7 +424,7 @@ export default function PurchasesModule({ onNotify }: PurchasesModuleProps) {
                       </div>
                       {weightPerUnit > 0 && (
                         <div className="text-[11px] text-zinc-400">
-                          {formatKg(line.orderedQty * weightPerUnit)} ordered
+                          {formatKg(line.orderedQty * weightPerUnit, prod?.retailUnit)} ordered
                         </div>
                       )}
                     </div>

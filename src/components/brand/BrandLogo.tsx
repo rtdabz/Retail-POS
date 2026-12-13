@@ -10,7 +10,7 @@ export function BrandLogo({
   size = 'md',
   showText = true,
   tone = 'light',
-  title = 'Rice & Feeds POS',
+  title = 'Retail POS',
   subtitle,
 }: BrandLogoProps) {
   const boxClass = size === 'sm' ? 'h-7 w-7 rounded-md' : 'h-8 w-8 rounded-lg';

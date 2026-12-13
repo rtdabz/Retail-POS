@@ -1,3 +1,8 @@
+import { packContents } from '../utils/unitConversion';
+import { CashShiftModal } from '../components/layout/RegisterTools';
+import { allowsFractions } from '../data/units';
+import { quantitySummary } from '../utils/unitConversion';
+import { CategoryFilter } from '../components/ui/CategoryFilter';
 import {
   LayoutGrid,
   List,
@@ -16,7 +21,9 @@ import { AsyncStateBoundary } from '../components/ui/AsyncStateBoundary';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/Card';
-import { FormField, Input, Select } from '../components/ui/FormField';
+import { DetailsModal, FormModal, SelectionModal } from '../components/ui/modal';
+import { readDrafts, saveDrafts, type OrderDraft } from '../services/orderDrafts';
+import { FormField, Input } from '../components/ui/FormField';
 import { Pagination } from '../components/ui/Pagination';
 import { SearchInput } from '../components/ui/SearchInput';
 import { SegmentedControl } from '../components/ui/SegmentedControl';
@@ -55,17 +62,10 @@ interface PosModuleProps {
   onNotify?: (message: string) => void;
 }
 
-type CategoryFilter = 'All' | 'Rice' | 'Feeds';
-
-const CATEGORY_OPTIONS: { id: CategoryFilter; label: string }[] = [
-  { id: 'All', label: 'All Items' },
-  { id: 'Rice', label: 'Rice' },
-  { id: 'Feeds', label: 'Feeds' },
-];
 
 const SELLING_MODE_OPTIONS: { id: SellingType; label: string }[] = [
-  { id: 'Retail', label: 'Retail (kg)' },
-  { id: 'Wholesale', label: 'Wholesale (sack)' },
+  { id: 'Retail', label: 'Retail' },
+  { id: 'Wholesale', label: 'Wholesale' },
 ];
 
 interface PosCartEntry {
@@ -77,11 +77,11 @@ interface PosCartEntry {
 const PAYMENT_METHODS: PaymentMethod[] = ['Cash', 'Card', 'Bank Transfer', 'Credit Terms'];
 const POS_GRID_PAGE_SIZE = 6;
 const POS_TABLE_PAGE_SIZE = 8;
-const RETAIL_QUICK_QUANTITIES = [0.5, 1, 1.5] as const;
+const quickQuantities = (unit: string) => unit === 'kg' ? [0.25, 0.5, 1, 1.5] : allowsFractions(unit) ? [0.5, 1, 1.5] : [1, 2, 5];
 
 interface CartQuantityInputProps {
   value: number;
-  isRetail: boolean;
+  allowDecimals: boolean;
   ariaLabel: string;
   onCommit: (nextQty: number) => void;
   onInvalid?: (message: string) => void;
@@ -89,7 +89,7 @@ interface CartQuantityInputProps {
 
 function CartQuantityInput({
   value,
-  isRetail,
+  allowDecimals,
   ariaLabel,
   onCommit,
   onInvalid,
@@ -109,15 +109,9 @@ function CartQuantityInput({
       return;
     }
 
-    if (!isRetail && !Number.isInteger(parsed)) {
-      const whole = Math.floor(parsed);
-      if (whole <= 0) {
-        setDraft(String(value));
-        onInvalid?.('Wholesale quantity must be at least 1 whole unit.');
-        return;
-      }
-      setDraft(String(whole));
-      onCommit(whole);
+    if (!allowDecimals && !Number.isInteger(parsed)) {
+      setDraft(String(value));
+      onInvalid?.('Enter a whole number for this unit.');
       return;
     }
 
@@ -134,8 +128,8 @@ function CartQuantityInput({
   return (
     <input
       type="number"
-      min={isRetail ? '0.5' : '1'}
-      step={isRetail ? '0.5' : '1'}
+      min={allowDecimals ? '0.01' : '1'}
+      step={allowDecimals ? '0.01' : '1'}
       aria-label={ariaLabel}
       value={draft}
       onChange={(e) => {
@@ -144,7 +138,7 @@ function CartQuantityInput({
         if (raw.trim() === '' || raw.endsWith('.')) return;
         const parsed = Number(raw);
         if (Number.isFinite(parsed) && parsed > 0) {
-          if (!isRetail && !Number.isInteger(parsed)) return;
+          if (!allowDecimals && !Number.isInteger(parsed)) return;
           const normalized = roundKg(parsed);
           if (normalized > 0) {
             onCommit(normalized);
@@ -157,7 +151,7 @@ function CartQuantityInput({
           e.currentTarget.blur();
         }
       }}
-      className="h-6 w-14 rounded border border-zinc-200 bg-white px-1 text-center text-xs font-semibold text-zinc-900 tabular-nums focus:border-emerald-500 focus:outline-none"
+      className="h-10 w-16 rounded border border-zinc-200 bg-white px-1 text-center text-xs font-semibold text-zinc-900 tabular-nums focus:border-emerald-500 focus:outline-none"
     />
   );
 }
@@ -165,21 +159,39 @@ function CartQuantityInput({
 export default function PosModule({ onNotify }: PosModuleProps) {
   const store = usePosStore();
 
+  const draftKey = JSON.stringify(['pos-order-v2', authService.getSession()?.userId,
+    store.branchId, store.settings.registerId]);
+  return <Register key={draftKey} draftKey={draftKey} onNotify={onNotify} />;
+}
+
+function Register({ draftKey, onNotify }: PosModuleProps & { draftKey: string }) {
+  const store = usePosStore();
   const { status, error, isRefetching, refetch } = useAsyncQuery({
     queryKey: 'module-pos-init',
     fetcher: (signal) => fetchModuleBootstrap('pos', signal),
     keepPreviousData: true,
   });
 
+  const [saved] = useState(() => readDrafts(draftKey));
+  const [held, setHeld] = useState(saved.held);
+  const [undo, setUndo] = useState<OrderDraft>();
+  const [orderOpen, setOrderOpen] = useState(false);
+  const [shiftOpen, setShiftOpen] = useState(false);
+  const hasShift = store.shifts?.some(s => !s.closed && s.userId === authService.getSession()?.userId);
+  const [paymentOpen, setPaymentOpen] = useState(false);
+  const [customerOpen, setCustomerOpen] = useState(false);
+  const [heldOpen, setHeldOpen] = useState(false);
+  const scanRef = useRef<HTMLInputElement>(null);
   const [search, setSearch] = useState('');
-  const [category, setCategory] = useState<CategoryFilter>('All');
-  const [sellingMode, setSellingMode] = useState<SellingType>('Retail');
+  const [category, setCategory] = useState<string>('All');
+  const [sellingMode, setSellingMode] = useState<SellingType>(saved.active?.sellingMode ?? 'Retail');
   const [viewMode, setViewMode] = useState<PosCatalogView>(() => getPosViewPreference());
   const [page, setPage] = useState(1);
-  const [customerId, setCustomerId] = useState<string>('cust-walkin');
+  const [customerId, setCustomerId] = useState<string>(saved.active?.customerId ?? 'cust-walkin');
+  const [discount, setDiscount] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Cash');
   const [cashTenderedInput, setCashTenderedInput] = useState<string>('');
-  const [cart, setCart] = useState<PosCartEntry[]>([]);
+  const [cart, setCart] = useState<PosCartEntry[]>(saved.active?.cart ?? []);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [confirmSaleOpen, setConfirmSaleOpen] = useState(false);
   const [isFinalizingSale, setIsFinalizingSale] = useState(false);
@@ -205,6 +217,49 @@ export default function PosModule({ onNotify }: PosModuleProps) {
     prevCartLenRef.current = cart.length;
   }, [cart.length]);
 
+  useEffect(() => {
+    saveDrafts(draftKey, { active: cart.length ? { cart, sellingMode, customerId } : undefined, held });
+  }, [draftKey, cart, sellingMode, customerId, held]);
+
+  useEffect(() => {
+    setCashTenderedInput('');
+    setDiscount('');
+    if (!cart.length) setPaymentMethod('Cash');
+  }, [cart]);
+
+  const startOrder = (draft?: OrderDraft) => {
+    setCart(draft?.cart ?? []);
+    setCustomerId(draft?.customerId ?? 'cust-walkin');
+    setSellingMode(draft?.sellingMode ?? 'Retail');
+    setPaymentMethod('Cash');
+    setCashTenderedInput('');
+    setCheckoutError(null);
+    setPaymentOpen(false);
+    setSearch('');
+    setPage(1);
+    setCategory('All');
+    setOrderOpen(Boolean(draft));
+    if (!draft) requestAnimationFrame(() => scanRef.current?.focus());
+    setUndo(undefined);
+  };
+
+  useEffect(() => {
+    const shortcut = (event: KeyboardEvent) => {
+      if (document.querySelector('[role="dialog"]')) return;
+      if (event.key === 'F2') {
+        event.preventDefault();
+        setOrderOpen(false);
+        requestAnimationFrame(() => scanRef.current?.select());
+      }
+      if (event.key === 'F4' && !event.altKey && cart.length) {
+        event.preventDefault();
+        setPaymentOpen(true);
+      }
+    };
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, [cart.length]);
+
   const activeProducts = useMemo(
     () => store.products.filter((p) => p.active),
     [store.products]
@@ -218,6 +273,8 @@ export default function PosModule({ onNotify }: PosModuleProps) {
       if (!q) return true;
       return (
         prod.name.toLowerCase().includes(q) ||
+        prod.category.toLowerCase().includes(q) ||
+        prod.subcategory?.toLowerCase().includes(q) ||
         prod.sku.toLowerCase().includes(q) ||
         prod.barcode.toLowerCase().includes(q)
       );
@@ -239,7 +296,7 @@ export default function PosModule({ onNotify }: PosModuleProps) {
     setPage(1);
   };
 
-  const handleCategoryChange = (nextCategory: CategoryFilter) => {
+  const handleCategoryChange = (nextCategory: string) => {
     setCategory(nextCategory);
     setPage(1);
   };
@@ -265,7 +322,11 @@ export default function PosModule({ onNotify }: PosModuleProps) {
     mode: SellingType = sellingMode,
     requestedQty = 1
   ) => {
-    if (product.stockKg <= 0) return;
+    scanRef.current?.focus({ preventScroll: true });
+    if (product.stockKg <= 0) {
+      setCheckoutError(product.name + ' is out of stock.');
+      return;
+    }
     setCheckoutError(null);
 
     const normalizedQty =
@@ -282,11 +343,12 @@ export default function PosModule({ onNotify }: PosModuleProps) {
 
     if (remainingKg + 0.001 < addedKg) {
       setCheckoutError(
-        `Insufficient stock for ${product.name}: only ${formatKg(remainingKg)} remaining (requires ${formatKg(addedKg)} for ${formatSellingQty(normalizedQty, unitLabel, mode)}).`
+        `Insufficient stock for ${product.name}: only ${formatKg(remainingKg, product.retailUnit)} remaining (requires ${formatKg(addedKg, product.retailUnit)} for ${formatSellingQty(normalizedQty, unitLabel, mode)}).`
       );
       return;
     }
 
+    setUndo(undefined);
     setCart((prev) => {
       const existing = prev.find(
         (item) => item.productId === product.id && item.sellingType === mode
@@ -303,6 +365,12 @@ export default function PosModule({ onNotify }: PosModuleProps) {
   };
 
   const removeFromCart = (productId: string, sellingType: SellingType) => {
+    if (cart.length === 1) {
+      startOrder();
+      setUndo({ cart, customerId, sellingMode });
+      setOrderOpen(true);
+      return;
+    }
     setCheckoutError(null);
     setCart((prev) =>
       prev.filter(
@@ -356,7 +424,7 @@ export default function PosModule({ onNotify }: PosModuleProps) {
           maxAllowed,
           unitLabel,
           sellingType
-        )} (${formatKg(remainingKgForLine)} unallocated).`
+        )} (${formatKg(remainingKgForLine, product.retailUnit)} unallocated).`
       );
     }
 
@@ -407,6 +475,7 @@ export default function PosModule({ onNotify }: PosModuleProps) {
           quantity: item.quantity,
           unitPrice,
           lineTotal: roundCurrency(unitPrice * item.quantity),
+          baseUnit: product.retailUnit,
           weightKg,
         };
       })
@@ -417,15 +486,15 @@ export default function PosModule({ onNotify }: PosModuleProps) {
     () => roundCurrency(cartLines.reduce((sum, l) => sum + l.lineTotal, 0)),
     [cartLines]
   );
-  const totalWeightKg = useMemo(
-    () => roundKg(cartLines.reduce((sum, l) => sum + l.weightKg, 0)),
-    [cartLines]
-  );
+  const cartSummary = quantitySummary(cartLines);
   const activeDocMode = getActiveDocumentMode(store.settings.bir);
   const effectiveTaxRate =
     activeDocMode === 'VAT_INVOICE' ? Math.max(0, store.settings.taxRatePercent) : 0;
-  const taxAmount = roundCurrency((subtotal * effectiveTaxRate) / 100);
-  const totalAmount = roundCurrency(subtotal + taxAmount);
+  const discountAmount = roundCurrency(Number(discount) || 0);
+  const invalidDiscount = discountAmount < 0 || discountAmount >= subtotal || Number(discount) !== discountAmount;
+  const net = invalidDiscount ? subtotal : roundCurrency(subtotal - discountAmount);
+  const taxAmount = roundCurrency((net * effectiveTaxRate) / 100);
+  const totalAmount = roundCurrency(net + taxAmount);
   const tenderedNumber = Number(cashTenderedInput) || 0;
   const changeDue =
     paymentMethod === 'Cash'
@@ -437,13 +506,29 @@ export default function PosModule({ onNotify }: PosModuleProps) {
     if (modes.size > 1) return 'Mixed (Retail & Wholesale)';
     if (modes.size === 1) {
       const only = Array.from(modes)[0];
-      return `${only} (${only === 'Wholesale' ? 'sack/bag' : 'kg'})`;
+      return only;
     }
-    return `${sellingMode} (${sellingMode === 'Wholesale' ? 'sack/bag' : 'kg'})`;
+    return sellingMode;
   }, [cartLines, sellingMode]);
 
-  const selectedCustomer = store.customers.find((c) => c.id === customerId) ?? store.customers[0];
-  const activeCashierName = authService.getSession()?.name ?? 'Elena Santos';
+  const account = store.customers.find(c => c.id === customerId);
+  const selectedCustomer = account ?? store.customers.find(c => c.id === 'cust-walkin') ?? store.customers[0];
+  const selectedIds = useMemo(() => [customerId], [customerId]);
+  const creditIssue = selectedCustomer.type === 'Walk-in'
+    ? 'Select a registered account to use credit.'
+    : selectedCustomer.creditLimit <= 0 ? 'The Owner must set a credit limit first.' :
+      roundCurrency(selectedCustomer.creditBalance + totalAmount) > selectedCustomer.creditLimit
+      ? 'This order exceeds the available credit.' : '';
+  const cashPresets = [...new Set([50, 100, 200, 500, 1000]
+    .map(step => (Math.floor(totalAmount / step) + 1) * step))].slice(0, 3);
+  const draftWarning = cart.find(line => {
+    const product = productMap.get(line.productId);
+    return !product?.active || (usedKgByProduct.get(line.productId) ?? 0) > product.stockKg + 0.001;
+  });
+  const stockWarning = !account ? 'Customer unavailable. Choose another customer.' : draftWarning
+    ? (productMap.get(draftWarning.productId)?.name ?? 'Product') + ' is unavailable in this quantity. Update the order.'
+    : null;
+  const activeCashierName = authService.getSession()?.name ?? 'Richie Dadubo';
   const selectedBranchLabel = `${store.settings.branchName} · ${store.settings.registerId}`;
   const effectiveTenderedAmount =
     paymentMethod === 'Credit Terms'
@@ -463,7 +548,7 @@ export default function PosModule({ onNotify }: PosModuleProps) {
     settingsSource = store.settings
   ): { ok: true } | { ok: false; message: string } => {
     if (cart.length === 0) {
-      return { ok: false, message: 'Add at least one rice or feed item to complete checkout.' };
+      return { ok: false, message: 'Add at least one product to complete checkout.' };
     }
 
     const liveProductMap = new Map(productsSource.map((p) => [p.id, p]));
@@ -484,10 +569,10 @@ export default function PosModule({ onNotify }: PosModuleProps) {
           message: `Invalid quantity specified for ${prod.name}.`,
         };
       }
-      if (entry.sellingType === 'Wholesale' && !Number.isInteger(roundKg(entry.quantity))) {
+      if ((entry.sellingType === 'Wholesale' || !allowsFractions(prod.retailUnit)) && !Number.isInteger(entry.quantity)) {
         return {
           ok: false,
-          message: `Wholesale quantity for ${prod.name} must be a whole number.`,
+          message: `Quantity for ${prod.name} must be a whole number.`,
         };
       }
 
@@ -496,7 +581,7 @@ export default function PosModule({ onNotify }: PosModuleProps) {
       if (cumulativeKg > prod.stockKg + 0.001) {
         return {
           ok: false,
-          message: `Insufficient stock for ${prod.name}: requested ${formatKg(cumulativeKg)}, only ${formatKg(prod.stockKg)} available.`,
+          message: `Insufficient stock for ${prod.name}: requested ${formatKg(cumulativeKg, prod.retailUnit)}, only ${formatKg(prod.stockKg, prod.retailUnit)} available.`,
         };
       }
       requestedKgByProduct.set(prod.id, cumulativeKg);
@@ -508,6 +593,7 @@ export default function PosModule({ onNotify }: PosModuleProps) {
     const liveDocMode = getActiveDocumentMode(settingsSource.bir);
     const liveVatRate =
       liveDocMode === 'VAT_INVOICE' ? Math.max(0, settingsSource.taxRatePercent) : 0;
+    liveSubtotal = roundCurrency(liveSubtotal - discountAmount);
     const liveTax = roundCurrency((liveSubtotal * liveVatRate) / 100);
     const liveTotal = roundCurrency(liveSubtotal + liveTax);
 
@@ -518,8 +604,8 @@ export default function PosModule({ onNotify }: PosModuleProps) {
       };
     }
 
-    const liveCustomer =
-      customersSource.find((c) => c.id === customerId) ?? customersSource[0];
+    const liveCustomer = customersSource.find((c) => c.id === customerId);
+    if (!liveCustomer) return { ok: false, message: 'Choose an available customer.' };
     if (paymentMethod === 'Credit Terms') {
       if (liveCustomer.type === 'Walk-in') {
         return {
@@ -529,7 +615,7 @@ export default function PosModule({ onNotify }: PosModuleProps) {
       }
       if (
         liveCustomer.creditLimit > 0 &&
-        liveCustomer.creditBalance + liveTotal > liveCustomer.creditLimit
+        roundCurrency(liveCustomer.creditBalance + liveTotal) > liveCustomer.creditLimit
       ) {
         return {
           ok: false,
@@ -549,16 +635,18 @@ export default function PosModule({ onNotify }: PosModuleProps) {
     }
     setCheckoutError(null);
     setConfirmModalError(null);
+    setPaymentOpen(false);
     setConfirmSaleOpen(true);
   };
 
   const handleGoBackFromConfirm = () => {
     if (finalizingRef.current || isFinalizingSale) return;
     setConfirmSaleOpen(false);
+    setPaymentOpen(true);
     setConfirmModalError(null);
   };
 
-  const handleConfirmSale = async () => {
+  const handleConfirmSale = async (approval: string) => {
     if (finalizingRef.current || isFinalizingSale) return;
     finalizingRef.current = true;
     setIsFinalizingSale(true);
@@ -590,24 +678,29 @@ export default function PosModule({ onNotify }: PosModuleProps) {
             return sum + roundCurrency(getUnitPrice(p, item.sellingType) * roundKg(item.quantity));
           }, 0)
         );
+        const discounted = roundCurrency(sub - discountAmount);
         const mode = getActiveDocumentMode(liveState.settings.bir);
         const vat =
           mode === 'VAT_INVOICE' ? Math.max(0, liveState.settings.taxRatePercent) : 0;
-        return roundCurrency(sub + roundCurrency((sub * vat) / 100));
+        return roundCurrency(discounted + roundCurrency((discounted * vat) / 100));
       })();
 
-      const receipt = posStore.completeSale({
+      if (liveTotal !== totalAmount) {
+        setConfirmModalError('The total changed. Go back and review the updated amount.');
+        return;
+      }
+      const receipt = await posStore.completeSale({
+        expectedTotal: totalAmount, discountAmount,
         customerId,
         pricingTier: sellingMode,
         paymentMethod,
         amountTendered: paymentMethod === 'Cash' ? tenderedNumber : liveTotal,
         cashierName: activeCashierName,
         items: cart,
-      });
+      }, approval);
 
-      setCart([]);
-      setCashTenderedInput('');
-      setCheckoutError(null);
+      saveDrafts(draftKey, { held });
+      startOrder();
       setConfirmModalError(null);
       setConfirmSaleOpen(false);
       setCompletedReceipt(receipt);
@@ -640,30 +733,27 @@ export default function PosModule({ onNotify }: PosModuleProps) {
       isRefetching={isRefetching}
       className="flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden"
     >
-      <div className="flex flex-1 min-h-0 min-w-0 flex-col gap-5 overflow-hidden xl:grid xl:grid-cols-12 xl:grid-rows-[minmax(0,1fr)]">
-        {/* Left 8 cols: Product Catalog & Barcode Entry */}
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3.5 overflow-hidden xl:col-span-8 xl:h-full">
+      <div className="register-layout" data-order={orderOpen}>
+        {/* Catalog and barcode entry */}
+        <div className="register-catalog flex min-h-0 min-w-0 flex-col gap-3 overflow-hidden">
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-200/85 bg-white p-3.5 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
-            <SearchInput
+            <SearchInput inputRef={scanRef} autoFocus
               value={search}
               onChange={handleSearchChange}
               onKeyDown={handleBarcodeEnter}
-              placeholder="Scan barcode, enter SKU, or search rice & feeds (Enter to add)…"
-              className="min-w-[240px] flex-1"
+              placeholder="F2 · Scan or search, Enter to add"
+              className="min-w-0 basis-56 grow"
             />
 
             <div className="flex flex-wrap items-center gap-2">
-              <SegmentedControl
-                options={CATEGORY_OPTIONS}
-                value={category}
-                onChange={handleCategoryChange}
-                size="xs"
-                ariaLabel="POS category filter"
-              />
+              <CategoryFilter value={category} onChange={handleCategoryChange} />
               <SegmentedControl
                 options={SELLING_MODE_OPTIONS}
                 value={sellingMode}
-                onChange={setSellingMode}
+                onChange={mode => {
+                  setSellingMode(mode);
+                  scanRef.current?.focus({ preventScroll: true });
+                }}
                 size="xs"
                 ariaLabel="Selling mode"
               />
@@ -710,9 +800,9 @@ export default function PosModule({ onNotify }: PosModuleProps) {
             <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
               <Card className="flex min-h-0 flex-1 flex-col">
                 <CardContent className="flex min-h-0 flex-1 flex-col items-center justify-center text-center">
-                  <p className="text-sm font-medium text-zinc-900">No matching products</p>
+                  <p className="text-sm font-medium text-zinc-900">{activeProducts.length ? 'No matching products' : 'No products available'}</p>
                   <p className="mt-1 text-xs text-zinc-500">
-                    Try clearing the search query or switching category filters.
+                    {activeProducts.length ? 'Try clearing the search query or switching category filters.' : 'The Owner can add products under Inventory → Products.'}
                   </p>
                 </CardContent>
               </Card>
@@ -731,9 +821,9 @@ export default function PosModule({ onNotify }: PosModuleProps) {
             <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden">
               <div className="min-h-0 flex-1 overflow-y-auto pr-1">
                 <div
-                  className={`grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 ${
+                  className={`register-products grid gap-3 ${
                     pagedProducts.length > 3
-                      ? 'min-h-full lg:grid-rows-[repeat(2,minmax(215px,1fr))]'
+                      ? 'min-h-full'
                       : ''
                   }`}
                 >
@@ -747,12 +837,12 @@ export default function PosModule({ onNotify }: PosModuleProps) {
                 const sellingUnit = getSellingUnit(prod, sellingMode);
                 const unitKg = getKgPerSellingUnit(prod, sellingMode);
                 const availableInMode = getAvailableSellingUnits(
-                  { stockKg: prod.stockKg, sackWeightKg: prod.sackWeightKg },
+                  { stockKg: remainingKg, sackWeightKg: prod.sackWeightKg },
                   sellingMode
                 );
                 const canAddOne = remainingKg + 0.001 >= unitKg;
-                const isOut = prod.stockKg <= 0;
-                const isLow = prod.stockKg > 0 && prod.stockKg <= prod.reorderPointKg;
+                const isOut = remainingKg <= 0;
+                const isLow = remainingKg > 0 && remainingKg <= prod.reorderPointKg;
                 const activePrice = getUnitPrice(prod, sellingMode);
 
                 return (
@@ -765,11 +855,11 @@ export default function PosModule({ onNotify }: PosModuleProps) {
                     }`}
                   >
                     <div>
-                      <div className="flex items-start justify-between gap-2">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
                         <div className="flex items-center gap-2">
                           <ProductThumbnail category={prod.category} size="md" />
                           <Badge variant={prod.category === 'Rice' ? 'brand' : 'neutral'}>
-                            {prod.category}
+                            {prod.subcategory || prod.category}
                           </Badge>
                         </div>
                         <Badge
@@ -780,7 +870,7 @@ export default function PosModule({ onNotify }: PosModuleProps) {
                             ? 'Out of Stock'
                             : sellingMode === 'Wholesale'
                             ? `${formatSellingQty(availableInMode, sellingUnit, 'Wholesale')} left`
-                            : `${formatKg(prod.stockKg)} left`}
+                            : `${formatKg(remainingKg, prod.retailUnit)} left`}
                         </Badge>
                       </div>
 
@@ -789,14 +879,14 @@ export default function PosModule({ onNotify }: PosModuleProps) {
                           {prod.name}
                         </div>
                         <div className="mt-0.5 text-[11px] text-zinc-500 tabular-nums">
-                          {prod.sku} · {prod.sackWeightKg} kg/{prod.wholesaleUnit} ·{' '}
-                          {formatKg(prod.stockKg)} on hand
+                          {prod.sku} · {packContents(prod)}/{prod.wholesaleUnit} ·{' '}
+                          {formatKg(prod.stockKg, prod.retailUnit)} on hand
                         </div>
                       </div>
                     </div>
 
                     <div className="mt-4">
-                      <div className="flex items-center justify-between border-t border-zinc-100 pt-3">
+                      <div className="flex flex-wrap items-center justify-between gap-1 border-t border-zinc-100 pt-3">
                         <div>
                           <div className="text-base font-semibold text-zinc-900 tabular-nums">
                             {formatCurrency(activePrice)}
@@ -806,8 +896,8 @@ export default function PosModule({ onNotify }: PosModuleProps) {
                           </div>
                           <div className="text-[10px] text-zinc-400">
                             {sellingMode === 'Wholesale'
-                              ? `Wholesale (${prod.sackWeightKg} kg ${sellingUnit})`
-                              : 'Retail (per kg)'}
+                              ? `Wholesale (${packContents(prod)} ${sellingUnit})`
+                              : `Retail (per ${prod.retailUnit})`}
                           </div>
                         </div>
 
@@ -830,7 +920,7 @@ export default function PosModule({ onNotify }: PosModuleProps) {
                           role="group"
                           aria-label={`Quick quantity options for ${prod.name}`}
                         >
-                          {RETAIL_QUICK_QUANTITIES.map((quickQty) => {
+                          {quickQuantities(prod.retailUnit).map((quickQty) => {
                             const canAddQuick = remainingKg + 0.001 >= quickQty;
                             return (
                               <button
@@ -838,10 +928,10 @@ export default function PosModule({ onNotify }: PosModuleProps) {
                                 type="button"
                                 disabled={!canAddQuick}
                                 onClick={() => addToCart(prod, 'Retail', quickQty)}
-                                aria-label={`Add ${quickQty} kg of ${prod.name}`}
-                                className="flex-1 rounded-md border border-[#E2E8F0] bg-[#F0FDF4]/65 px-2 py-1 text-[11px] font-medium text-[#14532D] transition-colors hover:border-[#16A34A]/50 hover:bg-[#DCFCE7] disabled:pointer-events-none disabled:opacity-45 cursor-pointer tabular-nums"
+                                aria-label={`Add ${quickQty} ${prod.retailUnit} of ${prod.name}`}
+                                className="flex-1 rounded-md border border-[#E2E8F0] bg-[#F0FDF4]/65 px-1 py-1 text-[11px] font-medium text-[#14532D] transition-colors hover:border-[#16A34A]/50 hover:bg-[#DCFCE7] disabled:pointer-events-none disabled:opacity-45 cursor-pointer tabular-nums"
                               >
-                                +{quickQty} kg
+                                +{quickQty} {prod.retailUnit}
                               </button>
                             );
                           })}
@@ -867,10 +957,10 @@ export default function PosModule({ onNotify }: PosModuleProps) {
             </div>
           ) : (
             <Card className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-                <table className="w-full table-fixed flex h-full min-h-0 flex-col border-collapse text-left">
+              <div className="flex min-h-0 flex-1 flex-col overflow-x-auto">
+                <table className="w-full min-w-[760px] table-fixed flex h-full min-h-0 flex-col border-collapse text-left">
                   <thead className="shrink-0 border-b border-zinc-100 bg-zinc-50">
-                    <tr className="grid w-full grid-cols-[minmax(0,2.6fr)_minmax(0,1.7fr)_minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1.3fr)_minmax(0,2.1fr)] items-center text-[10.5px] font-semibold uppercase tracking-[0.03em] leading-tight text-zinc-500">
+                    <tr className="grid w-full grid-cols-[minmax(0,2.6fr)_minmax(0,1.7fr)_minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1.3fr)_175px] items-center text-[10.5px] font-semibold uppercase tracking-[0.03em] leading-tight text-zinc-500">
                       <th className="py-2.5 pl-3 pr-2">Product</th>
                       <th className="px-2 py-2.5">SKU / Barcode</th>
                       <th className="px-2 py-2.5">Category</th>
@@ -890,18 +980,18 @@ export default function PosModule({ onNotify }: PosModuleProps) {
                       const sellingUnit = getSellingUnit(prod, sellingMode);
                       const unitKg = getKgPerSellingUnit(prod, sellingMode);
                       const availableInMode = getAvailableSellingUnits(
-                        { stockKg: prod.stockKg, sackWeightKg: prod.sackWeightKg },
+                        { stockKg: remainingKg, sackWeightKg: prod.sackWeightKg },
                         sellingMode
                       );
                       const canAddOne = remainingKg + 0.001 >= unitKg;
-                      const isOut = prod.stockKg <= 0;
-                      const isLow = prod.stockKg > 0 && prod.stockKg <= prod.reorderPointKg;
+                      const isOut = remainingKg <= 0;
+                      const isLow = remainingKg > 0 && remainingKg <= prod.reorderPointKg;
                       const activePrice = getUnitPrice(prod, sellingMode);
 
                       return (
                         <tr
                           key={prod.id}
-                          className={`grid min-h-[48px] sm:min-h-[52px] w-full flex-1 grid-cols-[minmax(0,2.6fr)_minmax(0,1.7fr)_minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1.3fr)_minmax(0,2.1fr)] items-center transition-colors ${
+                          className={`grid min-h-[66px] w-full flex-1 grid-cols-[minmax(0,2.6fr)_minmax(0,1.7fr)_minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1.3fr)_175px] items-center transition-colors ${
                             usedKg > 0 ? 'bg-[#DCFCE7]/50' : 'hover:bg-[#F0FDF4]'
                           }`}
                         >
@@ -918,7 +1008,7 @@ export default function PosModule({ onNotify }: PosModuleProps) {
                                   {prod.name}
                                 </div>
                                 <div className="truncate text-[10.5px] text-zinc-500">
-                                  1 {prod.wholesaleUnit} = {prod.sackWeightKg} kg
+                                  1 {prod.wholesaleUnit} = {packContents(prod)}
                                 </div>
                               </div>
                             </div>
@@ -938,6 +1028,7 @@ export default function PosModule({ onNotify }: PosModuleProps) {
                             <Badge variant={prod.category === 'Rice' ? 'brand' : 'neutral'}>
                               {prod.category}
                             </Badge>
+                        {prod.subcategory && <span className="block text-xs text-slate-500">{prod.subcategory}</span>}
                           </td>
                           <td className="px-2 py-2 text-right tabular-nums">
                             <div className="whitespace-nowrap font-semibold text-zinc-900">
@@ -948,8 +1039,8 @@ export default function PosModule({ onNotify }: PosModuleProps) {
                             </div>
                             <div className="truncate text-[10px] text-zinc-400">
                               {sellingMode === 'Wholesale'
-                                ? `${prod.sackWeightKg} kg/${sellingUnit}`
-                                : 'Per kg'}
+                                ? `${packContents(prod)}/${sellingUnit}`
+                                : `Per ${prod.retailUnit}`}
                             </div>
                           </td>
                           <td className="px-2 py-2">
@@ -962,18 +1053,18 @@ export default function PosModule({ onNotify }: PosModuleProps) {
                                 ? 'Out'
                                 : sellingMode === 'Wholesale'
                                 ? formatSellingQty(availableInMode, sellingUnit, 'Wholesale')
-                                : formatKg(prod.stockKg)}
+                                : formatKg(remainingKg, prod.retailUnit)}
                             </Badge>
                             {sellingMode === 'Wholesale' && !isOut && (
                               <div className="mt-0.5 truncate text-[10px] text-zinc-400 tabular-nums">
-                                {formatKg(prod.stockKg)}
+                                {formatKg(remainingKg, prod.retailUnit)}
                               </div>
                             )}
                           </td>
                           <td className="flex items-center justify-end py-2 pl-2 pr-3 text-right">
                             <div className="inline-flex items-center justify-end gap-1">
                               {sellingMode === 'Retail' &&
-                                RETAIL_QUICK_QUANTITIES.map((quickQty) => {
+                                quickQuantities(prod.retailUnit).map((quickQty) => {
                                   const canAddQuick = remainingKg + 0.001 >= quickQty;
                                   return (
                                     <button
@@ -981,9 +1072,9 @@ export default function PosModule({ onNotify }: PosModuleProps) {
                                       type="button"
                                       disabled={!canAddQuick}
                                       onClick={() => addToCart(prod, 'Retail', quickQty)}
-                                      title={`Add ${quickQty} kg`}
-                                      aria-label={`Add ${quickQty} kg of ${prod.name}`}
-                                      className="inline-flex h-7 items-center rounded-md border border-[#E2E8F0] bg-[#F0FDF4]/65 px-1.5 text-[10.5px] font-medium text-[#14532D] transition-colors hover:border-[#16A34A]/50 hover:bg-[#DCFCE7] disabled:pointer-events-none disabled:opacity-45 cursor-pointer tabular-nums"
+                                      title={`Add ${quickQty} ${prod.retailUnit}`}
+                                      aria-label={`Add ${quickQty} ${prod.retailUnit} of ${prod.name}`}
+                                      className="inline-flex h-10 min-w-8 justify-center items-center rounded-md border border-[#E2E8F0] bg-[#F0FDF4]/65 px-1.5 text-[10.5px] font-medium text-[#14532D] transition-colors hover:border-[#16A34A]/50 hover:bg-[#DCFCE7] disabled:pointer-events-none disabled:opacity-45 cursor-pointer tabular-nums"
                                     >
                                       {quickQty}
                                     </button>
@@ -1000,7 +1091,7 @@ export default function PosModule({ onNotify }: PosModuleProps) {
                                     : `Add 1 ${sellingUnit}`
                                 }
                                 aria-label={`Add 1 ${sellingUnit} of ${prod.name}`}
-                                className={`h-7 w-7 shrink-0 px-0 ${
+                                className={`h-10 w-10 shrink-0 px-0 ${
                                   inModeQty > 0
                                     ? 'bg-[#14532D] border-[#14532D] ring-2 ring-[#16A34A]/25 hover:bg-[#14532D]'
                                     : ''
@@ -1031,52 +1122,35 @@ export default function PosModule({ onNotify }: PosModuleProps) {
           )}
         </div>
 
-        {/* Right 4 cols: Fixed-Height Active Cart & Checkout */}
-        <div className="flex h-[46dvh] min-h-[290px] max-h-[420px] min-w-0 shrink-0 flex-col overflow-hidden xl:col-span-4 xl:h-full xl:max-h-none">
+        <Button variant="primary" className="register-toggle" onClick={() => setOrderOpen(true)}>
+          View order ({cart.length}) · {formatCurrency(totalAmount)} {held.length ? ' · Held ' + held.length : ''}
+        </Button>
+        <div className="register-order min-h-0 min-w-0">
           <Card className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
-            <CardHeader className="shrink-0 py-3">
+            <CardHeader className="shrink-0 flex-wrap gap-y-1 py-3">
               <div>
-                <CardTitle>Current Order</CardTitle>
-                <CardDescription>
-                  {store.settings.registerId} · {cartModeSummary}
-                </CardDescription>
+                <CardTitle>Current order</CardTitle>
+                <CardDescription>{cartModeSummary}</CardDescription>
               </div>
-              {cart.length > 0 && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => {
-                    setCart([]);
-                    setCheckoutError(null);
-                  }}
-                >
-                  Clear
-                </Button>
-              )}
+              <div className="flex flex-wrap gap-1">
+                <Button className="register-back" size="sm" onClick={() => { setOrderOpen(false); requestAnimationFrame(() => scanRef.current?.focus()); }}>Catalog</Button>
+                {held.length > 0 && <Button size="sm" onClick={() => setHeldOpen(true)}>Held ({held.length})</Button>}
+                {cart.length > 0 && <Button size="sm" variant="ghost" onClick={() => {
+                  startOrder();
+                  setUndo({ cart, customerId, sellingMode });
+                  setOrderOpen(true);
+                }}>Clear</Button>}
+                {undo && <Button size="sm" onClick={() => startOrder(undo)}>Undo clear</Button>}
+              </div>
             </CardHeader>
 
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-              <div className="shrink-0 border-b border-zinc-100 px-4 py-2.5">
-                <FormField label="Customer Account" htmlFor="pos-customer">
-                  <Select
-                    id="pos-customer"
-                    value={customerId}
-                    onChange={(e) => {
-                      const nextId = e.target.value;
-                      setCustomerId(nextId);
-                      const nextCust = store.customers.find((c) => c.id === nextId);
-                      if (nextCust && nextCust.type !== 'Walk-in') {
-                        setSellingMode('Wholesale');
-                      }
-                    }}
-                  >
-                    {store.customers.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} ({c.type})
-                      </option>
-                    ))}
-                  </Select>
-                </FormField>
+              <div className="shrink-0 border-b border-zinc-100 px-4 py-2">
+                <button type="button" onClick={() => setCustomerOpen(true)}
+                  className="flex min-h-10 w-full items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 text-sm hover:bg-slate-50">
+                  <span className="truncate">{account?.name ?? 'Customer unavailable'}</span>
+                  <span className="text-xs font-medium text-emerald-800">Change customer</span>
+                </button>
               </div>
 
               {/* Internally Scrollable Cart Items */}
@@ -1084,12 +1158,18 @@ export default function PosModule({ onNotify }: PosModuleProps) {
                 ref={cartScrollRef}
                 className="min-h-0 flex-1 divide-y divide-zinc-100 overflow-y-auto px-4"
               >
-                {cartLines.length === 0 ? (
+                {cart.filter(item => !productMap.has(item.productId)).map(item => (
+                  <div key={item.productId + item.sellingType} className="flex items-center justify-between py-2 text-sm text-rose-700">
+                    Unavailable product
+                    <Button size="sm" onClick={() => removeFromCart(item.productId, item.sellingType)}>Remove</Button>
+                  </div>
+                ))}
+                {cart.length === 0 ? (
                   <div className="flex h-full min-h-[88px] flex-col items-center justify-center py-4 text-center">
                     <ShoppingCart className="h-6 w-6 text-zinc-300" />
                     <p className="mt-2 text-xs font-medium text-zinc-700">Cart is empty</p>
                     <p className="mt-0.5 text-[11px] text-zinc-400">
-                      Select Retail (kg) or Wholesale (sack) items to begin checkout.
+                      Select Retail or Wholesale items to begin checkout.
                     </p>
                   </div>
                 ) : (
@@ -1098,7 +1178,7 @@ export default function PosModule({ onNotify }: PosModuleProps) {
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
-                            <span className="truncate text-xs font-medium text-zinc-900">
+                            <span className="truncate text-sm font-medium text-zinc-900">
                               {line.product.name}
                             </span>
                             <Badge
@@ -1109,7 +1189,7 @@ export default function PosModule({ onNotify }: PosModuleProps) {
                           </div>
                           <div className="mt-0.5 text-[11px] text-zinc-500 tabular-nums">
                             {formatCurrency(line.unitPrice)} / {line.sellingUnit} ·{' '}
-                            {formatKg(line.weightKg)}
+                            {formatKg(line.weightKg, line.product.retailUnit)}
                           </div>
                         </div>
 
@@ -1121,7 +1201,7 @@ export default function PosModule({ onNotify }: PosModuleProps) {
                             type="button"
                             onClick={() => removeFromCart(line.product.id, line.sellingType)}
                             aria-label={`Remove ${line.product.name} (${line.sellingType})`}
-                            className="rounded p-1 text-zinc-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                            className="rounded p-3 text-zinc-500 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -1131,8 +1211,8 @@ export default function PosModule({ onNotify }: PosModuleProps) {
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[10.5px] text-zinc-400">
                           {line.sellingType === 'Wholesale'
-                            ? `${line.product.sackWeightKg} kg per ${line.sellingUnit}`
-                            : '0.5 kg steps · decimals allowed'}
+                            ? `${packContents(line.product)} per ${line.sellingUnit}`
+                            : allowsFractions(line.sellingUnit) ? 'Decimals allowed' : 'Whole units only'}
                         </span>
 
                         <div className="flex items-center gap-1">
@@ -1142,18 +1222,18 @@ export default function PosModule({ onNotify }: PosModuleProps) {
                               updateCartQty(
                                 line.product.id,
                                 line.sellingType,
-                                roundKg(line.quantity - (line.sellingType === 'Retail' ? 0.5 : 1)),
+                                roundKg(line.quantity - (line.sellingType === 'Retail' && allowsFractions(line.sellingUnit) ? 0.5 : 1)),
                                 { allowRemove: true }
                               )
                             }
                             aria-label={`Decrease ${line.product.name} (${line.sellingType})`}
-                            className="flex h-6 w-6 items-center justify-center rounded border border-zinc-200 text-zinc-600 hover:bg-zinc-50 cursor-pointer"
+                            className="flex h-10 w-10 items-center justify-center rounded border border-zinc-200 text-zinc-600 hover:bg-zinc-50 cursor-pointer"
                           >
                             <Minus className="h-3 w-3" />
                           </button>
                           <CartQuantityInput
                             value={line.quantity}
-                            isRetail={line.sellingType === 'Retail'}
+                            allowDecimals={line.sellingType === 'Retail' && allowsFractions(line.sellingUnit)}
                             ariaLabel={`Quantity for ${line.product.name} (${line.sellingType})`}
                             onCommit={(nextQty) =>
                               updateCartQty(line.product.id, line.sellingType, nextQty)
@@ -1169,11 +1249,11 @@ export default function PosModule({ onNotify }: PosModuleProps) {
                               updateCartQty(
                                 line.product.id,
                                 line.sellingType,
-                                roundKg(line.quantity + (line.sellingType === 'Retail' ? 0.5 : 1))
+                                roundKg(line.quantity + (line.sellingType === 'Retail' && allowsFractions(line.sellingUnit) ? 0.5 : 1))
                               )
                             }
                             aria-label={`Increase ${line.product.name} (${line.sellingType})`}
-                            className="flex h-6 w-6 items-center justify-center rounded border border-zinc-200 text-zinc-600 hover:bg-zinc-50 cursor-pointer"
+                            className="flex h-10 w-10 items-center justify-center rounded border border-zinc-200 text-zinc-600 hover:bg-zinc-50 cursor-pointer"
                           >
                             <Plus className="h-3 w-3" />
                           </button>
@@ -1184,112 +1264,124 @@ export default function PosModule({ onNotify }: PosModuleProps) {
                 )}
               </div>
 
-              {/* Fixed Checkout Footer: Payment Method, Tendered, Order Summary, Complete Sale */}
-              <div className="shrink-0 space-y-2.5 border-t border-zinc-200/80 bg-zinc-50/40 px-4 py-3">
-                {/* Payment Method */}
-                <div className="space-y-1.5">
-                  <span className="block text-xs font-medium text-zinc-700">Payment Method</span>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {PAYMENT_METHODS.map((method) => (
-                      <button
-                        key={method}
-                        type="button"
-                        onClick={() => {
-                          setPaymentMethod(method);
-                          setCheckoutError(null);
-                        }}
-                        className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-                          paymentMethod === method
-                            ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
-                            : 'border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50'
-                        }`}
-                      >
-                        {method}
-                      </button>
-                    ))}
-                  </div>
+              <div className="shrink-0 space-y-2 border-t border-slate-200 bg-slate-50 px-4 py-3 tabular-nums">
+                <div className="flex justify-between text-xs text-slate-600">
+                  <span>{cartSummary} · {cart.length} {cart.length === 1 ? 'line' : 'lines'}</span>
+                  {taxAmount > 0 && <span>VAT {formatCurrency(taxAmount)}</span>}
                 </div>
-
-                {paymentMethod === 'Cash' && (
-                  <div className="space-y-1.5">
-                    <FormField label="Cash Tendered ($)" htmlFor="pos-cash-tendered">
-                      <Input
-                        id="pos-cash-tendered"
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        placeholder={totalAmount > 0 ? totalAmount.toFixed(2) : '0.00'}
-                        value={cashTenderedInput}
-                        onChange={(e) => {
-                          setCashTenderedInput(e.target.value);
-                          setCheckoutError(null);
-                        }}
-                      />
-                    </FormField>
-                    {totalAmount > 0 && (
-                      <div className="flex flex-wrap gap-1.5">
-                        {[totalAmount, 50, 100, 200].map((preset, idx) => (
-                          <button
-                            key={idx}
-                            type="button"
-                            onClick={() => setCashTenderedInput(preset.toFixed(2))}
-                            className="rounded-md border border-zinc-200 bg-white px-2 py-0.5 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100 cursor-pointer tabular-nums"
-                          >
-                            {idx === 0 ? 'Exact' : formatCurrency(preset, 0)}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* Order Totals */}
-                <div className="space-y-1 rounded-lg border border-zinc-200/60 bg-white p-2.5 text-xs tabular-nums">
-                  <div className="flex justify-between text-zinc-500">
-                    <span>Dispatch Weight</span>
-                    <span>{formatKg(totalWeightKg)}</span>
-                  </div>
-                  <div className="flex justify-between text-zinc-500">
-                    <span>Subtotal</span>
-                    <span>{formatCurrency(subtotal)}</span>
-                  </div>
-                  {effectiveTaxRate > 0 && taxAmount > 0 && (
-                    <div className="flex justify-between text-zinc-500">
-                      <span>VAT ({effectiveTaxRate}%)</span>
-                      <span>{formatCurrency(taxAmount)}</span>
-                    </div>
-                  )}
-                  <div className="flex justify-between border-t border-zinc-200/80 pt-1.5 text-sm font-semibold text-zinc-900">
-                    <span>Total Due</span>
-                    <span>{formatCurrency(totalAmount)}</span>
-                  </div>
-                  {paymentMethod === 'Cash' && tenderedNumber >= totalAmount && totalAmount > 0 && (
-                    <div className="flex justify-between text-xs font-medium text-emerald-700">
-                      <span>Change Due</span>
-                      <span>{formatCurrency(changeDue)}</span>
-                    </div>
-                  )}
+                <div className="flex items-center justify-between gap-2 font-semibold">
+                  <span>Total due</span><span className="text-2xl">{formatCurrency(totalAmount)}</span>
                 </div>
-
-                {checkoutError && (
-                  <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11.5px] font-medium text-rose-700">
-                    {checkoutError}
-                  </div>
-                )}
-
-                <Button
-                  variant="primary"
-                  className="h-9.5 w-full text-sm"
-                  disabled={cartLines.length === 0 || isFinalizingSale}
-                  onClick={handleOpenConfirmation}
-                >
-                  Complete Sale · {formatCurrency(totalAmount)}
-                </Button>
+                <div className="flex gap-2">
+                  <Button disabled={!cart.length} onClick={() => {
+                    setHeld([...held, { cart, customerId, sellingMode }]);
+                    startOrder();
+                    onNotify?.('Order held on this register.');
+                  }}>Hold</Button>
+                  <Button variant="primary" className="flex-1" disabled={!cart.length || Boolean(stockWarning) || isFinalizingSale}
+                    onClick={() => setPaymentOpen(true)}>Pay · F4</Button>
+                </div>
               </div>
             </div>
           </Card>
         </div>
       </div>
+      {(checkoutError || stockWarning) && !paymentOpen && !confirmSaleOpen && (
+        <div role="alert" className="mt-1 flex max-h-20 shrink-0 items-center justify-between overflow-auto rounded-lg bg-rose-50 px-3 text-sm text-rose-800">
+          {checkoutError ?? stockWarning}{checkoutError && <Button variant="ghost" onClick={() => setCheckoutError(null)}>Dismiss</Button>}
+        </div>
+      )}
+
+      <SelectionModal open={customerOpen} onClose={() => setCustomerOpen(false)}
+        title="Select customer" items={store.customers} selectedIds={selectedIds}
+        getItemId={c => c.id} getSearchText={c => c.name + ' ' + c.phone}
+        searchPlaceholder="Search by name or phone" confirmLabel="Select customer"
+        renderItem={c => <span>{c.name} · {c.type}</span>}
+        onConfirm={([customer]) => {
+          if (!customer) return;
+          setCustomerId(customer.id);
+          setPaymentMethod('Cash');
+          setCashTenderedInput('');
+          setCheckoutError(null);
+          setCustomerOpen(false);
+        }} />
+
+      <DetailsModal open={heldOpen} onClose={() => setHeldOpen(false)}
+        title="Held orders" description="Resuming uses current prices and stock. Any open order will be held.">
+        {held.map((draft, index) => (
+          <button key={index} className="block w-full rounded-lg border border-slate-200 p-3 text-left text-sm hover:bg-emerald-50"
+            onClick={() => {
+              const others = held.filter((_, i) => i !== index);
+              if (cart.length) others.push({ cart, sellingMode, customerId });
+              setHeld(others);
+              startOrder(draft);
+              setHeldOpen(false);
+            }}>
+            <strong>Resume #{index + 1} · {store.customers.find(c => c.id === draft.customerId)?.name ?? 'Unavailable account'}</strong>
+            <div>{draft.cart.map(line => productMap.get(line.productId)?.name ?? 'Unavailable item').join(', ')}</div>
+          </button>
+        ))}
+      </DetailsModal>
+
+      {shiftOpen && <CashShiftModal close={() => { setShiftOpen(false); setPaymentOpen(true); }} />}
+      <FormModal open={paymentOpen} onClose={() => { setDiscount(''); setCashTenderedInput(''); setPaymentOpen(false); setCheckoutError(null); }}
+        title="Payment" description={selectedCustomer.name + ' · ' + cartSummary}
+        onSubmit={handleOpenConfirmation} submitLabel="Review sale" cancelLabel="Back to order"
+        submitDisabled={invalidDiscount || !cart.length || Boolean(stockWarning) || (paymentMethod === 'Cash' && (tenderedNumber < totalAmount ||
+          !Number.isFinite(tenderedNumber) || roundCurrency(tenderedNumber) !== tenderedNumber)) ||
+          (paymentMethod === 'Credit Terms' && Boolean(creditIssue))}
+        error={checkoutError ?? stockWarning}>
+        <div className="space-y-1 text-sm tabular-nums">
+          <div className="flex justify-between"><span>Subtotal</span>{formatCurrency(subtotal)}</div>
+          {taxAmount > 0 && <div className="flex justify-between"><span>VAT ({effectiveTaxRate}%)</span>{formatCurrency(taxAmount)}</div>}
+          <div className="flex items-center justify-between font-semibold"><span>Total due</span>
+            <span className="text-2xl">{formatCurrency(totalAmount)}</span></div>
+        </div>
+        <FormField label="Discount (₱)" htmlFor="sale-discount" error={invalidDiscount ? 'Enter a valid discount below the subtotal.' : undefined}>
+          <Input id="sale-discount" type="number" min="0" step="0.01" placeholder="0.00" value={discount}
+            onChange={e => { setDiscount(e.target.value); setCashTenderedInput(''); }} />
+        </FormField>
+        {authService.getSession()?.role !== 'Owner' && (discountAmount > 0 || paymentMethod === 'Credit Terms') &&
+          <p className="text-sm text-amber-800">The Owner must approve this sale at confirmation.</p>}
+        <fieldset>
+          <legend className="mb-2 text-sm font-medium">Payment method</legend>
+          <div className="grid grid-cols-2 gap-2">
+            {PAYMENT_METHODS.map(method => (
+              <label key={method} className="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-slate-200 px-3 text-sm has-checked:border-emerald-700 has-checked:bg-emerald-50 has-disabled:opacity-60">
+                <input type="radio" className="accent-emerald-700" name="payment" checked={paymentMethod === method}
+                  disabled={method === 'Credit Terms' && Boolean(creditIssue)}
+                  onChange={() => { setPaymentMethod(method); setCashTenderedInput(''); setCheckoutError(null); }} />
+                {method}
+              </label>
+            ))}
+          </div>
+          {creditIssue && <p className="mt-2 text-xs text-slate-600">{creditIssue}</p>}
+        </fieldset>
+        {paymentMethod === 'Cash' && <>
+          {!hasShift && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 p-3 text-xs text-amber-950">
+            <p className="min-w-40 flex-1"><strong>No open shift.</strong> This sale will be listed outside the drawer total at closing.</p>
+            <Button type="button" size="sm" onClick={() => { setPaymentOpen(false); setShiftOpen(true); }}>Open shift</Button>
+          </div>}
+          <FormField label="Cash tendered (₱)" htmlFor="pos-cash-tendered">
+            <Input id="pos-cash-tendered" type="number" inputMode="decimal" min="0" step="0.01"
+              placeholder="0.00" value={cashTenderedInput}
+              onChange={e => { setCashTenderedInput(e.target.value); setCheckoutError(null); }} />
+          </FormField>
+          <div className="flex flex-wrap gap-2">
+            {[totalAmount, ...cashPresets].map((amount, i) => (
+              <Button key={amount} onClick={() => { setCashTenderedInput(amount.toFixed(2)); setCheckoutError(null); }}>
+                {i ? formatCurrency(amount, 0) : 'Exact'}
+              </Button>
+            ))}
+          </div>
+          <p role="status" className="font-semibold tabular-nums">
+            {tenderedNumber < 0 || roundCurrency(tenderedNumber) !== tenderedNumber
+              ? 'Enter a positive amount with up to two decimals.'
+              : tenderedNumber < totalAmount ? 'Remaining ' + formatCurrency(totalAmount - tenderedNumber)
+              : 'Change due ' + formatCurrency(changeDue)}
+          </p>
+        </>}
+      </FormModal>
 
       {/* Pre-Sale Confirmation Modal */}
       <SaleConfirmationModal
@@ -1312,22 +1404,24 @@ export default function PosModule({ onNotify }: PosModuleProps) {
           unitPrice: l.unitPrice,
           lineTotal: l.lineTotal,
           weightKg: l.weightKg,
+          baseUnit: l.product.retailUnit,
         }))}
         subtotal={subtotal}
-        discountAmount={0}
+        approvalRequired={authService.getSession()?.role !== 'Owner' && (paymentMethod === 'Credit Terms' || discountAmount > 0)}
+        discountAmount={discountAmount}
         taxRatePercent={effectiveTaxRate}
         taxAmount={taxAmount}
         totalAmount={totalAmount}
         amountTendered={effectiveTenderedAmount}
         changeDue={changeDue}
-        totalWeightKg={totalWeightKg}
+        cartSummary={cartSummary}
       />
 
       {/* Document Print Preview Modal (Temporary Slip or Verified BIR Invoice) */}
       <ReceiptDocumentModal
         transaction={completedReceipt}
         settings={store.settings}
-        onClose={() => setCompletedReceipt(null)}
+        onClose={() => { setCompletedReceipt(null); requestAnimationFrame(() => scanRef.current?.focus()); }}
         primaryActionLabel="New Order"
       />
     </AsyncStateBoundary>

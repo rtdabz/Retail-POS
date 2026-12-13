@@ -42,7 +42,7 @@ export function FormField({
 }
 
 const INPUT_BASE =
-  'w-full rounded-lg border bg-white px-3 text-xs text-[#1F2937] placeholder:text-[#64748B]/70 transition-colors focus:outline-none focus:ring-2';
+  'w-full rounded-lg border bg-white px-3 text-sm text-[#1F2937] placeholder:text-[#64748B]/70 transition-colors focus:outline-none focus:ring-2';
 
 export function Input({
   hasError = false,
@@ -51,7 +51,7 @@ export function Input({
 }: InputHTMLAttributes<HTMLInputElement> & { hasError?: boolean }) {
   return (
     <input
-      className={`h-9 ${INPUT_BASE} ${
+      className={`h-10 ${INPUT_BASE} ${
         hasError
           ? 'border-[#DC2626]/60 focus:border-[#DC2626] focus:ring-[#DC2626]/15'
           : 'border-[#E2E8F0] focus:border-[#16A34A] focus:ring-[#16A34A]/15'
@@ -69,7 +69,7 @@ export function Select({
 }: SelectHTMLAttributes<HTMLSelectElement> & { hasError?: boolean }) {
   return (
     <select
-      className={`h-9 ${INPUT_BASE} ${
+      className={`h-10 ${INPUT_BASE} ${
         hasError
           ? 'border-[#DC2626]/60 focus:border-[#DC2626] focus:ring-[#DC2626]/15'
           : 'border-[#E2E8F0] focus:border-[#16A34A] focus:ring-[#16A34A]/15'

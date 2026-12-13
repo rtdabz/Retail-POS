@@ -1,0 +1,55 @@
+{
+  "categories": [
+    {
+      "name": "Rice",
+      "subcategories": [
+        "Regular Rice",
+        "Premium Rice",
+        "Well-Milled Rice",
+        "Special Rice",
+        "Brown Rice",
+        "Glutinous Rice"
+      ]
+    },
+    {
+      "name": "Food & Grocery",
+      "subcategories": [
+        "Canned Goods",
+        "Noodles",
+        "Condiments",
+        "Cooking Ingredients",
+        "Frozen Foods"
+      ]
+    },
+    {
+      "name": "Beverages",
+      "subcategories": [
+        "Soft Drinks",
+        "Juice",
+        "Bottled Water",
+        "Coffee",
+        "Tea",
+        "Energy Drinks"
+      ]
+    },
+    {
+      "name": "Snacks & Sweets",
+      "subcategories": [
+        "Chips",
+        "Biscuits",
+        "Chocolates",
+        "Candies"
+      ]
+    },
+    {
+      "name": "Dairy & Eggs",
+      "subcategories": [
+        "Milk",
+        "Cheese",
+        "Butter",
+        "Eggs",
+        "Yogurt"
+      ]
+    }
+  ]
+}

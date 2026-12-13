@@ -1,25 +1,38 @@
+import type { Branch, BranchOption, StockTransfer } from './branches';
 import type {
   InventoryWarningItem,
   StoreActivityItem,
   TransactionRecord,
 } from './dashboard';
 
-export type ProductCategory = 'Rice' | 'Feeds';
+export type ProductCategory = string;
 export type SellingType = 'Retail' | 'Wholesale';
 export type TransactionSellingMode = SellingType | 'Mixed';
 export type PricingTier = SellingType;
 export type PaymentMethod = TransactionRecord['paymentMethod'];
 
-export interface Product {
+export type ArchiveKind = 'products' | 'customers' | 'suppliers' | 'users';
+
+interface Archivable {
+  archivedAt?: string;
+}
+
+export interface Product extends Archivable {
   id: string;
   sku: string;
   barcode: string;
   name: string;
   category: ProductCategory;
-  baseUnit: 'kg';
+  subcategory?: string;
+  // Legacy *Kg fields store quantities in the product's base retail unit.
+  baseUnit: string;
   retailUnit: string;
   wholesaleUnit: string;
   packSize: string;
+  // Linked rice SKUs count sealed packs or sacks, independent of loose kg.
+  looseRiceId?: string;
+  netWeightKg?: number;
+  unitCost?: number;
   sackWeightKg: number;
   retailPrice: number;
   wholesalePrice: number;
@@ -33,13 +46,17 @@ export interface Product {
 }
 
 export interface StockMovement {
+  operation?: string;
+  referenceId?: string;
+  createdAt?: string;
+  branchId?: string;
   id: string;
   productId: string;
   sku: string;
   productName: string;
   type: 'Sale' | 'Restock' | 'Adjustment' | 'Return';
   quantityDelta: number;
-  unit: 'kg';
+  unit: string;
   sourceQuantity?: number;
   sourceUnit?: string;
   previousStock: number;
@@ -53,12 +70,15 @@ export interface PurchaseOrderLine {
   productId: string;
   sku: string;
   productName: string;
+  wholesaleUnit?: string;
+  capacity?: number;
   orderedQty: number;
   receivedQty: number;
   unitCost: number;
 }
 
 export interface PurchaseOrder {
+  branchId?: string;
   id: string;
   poNumber: string;
   supplierId: string;
@@ -71,10 +91,10 @@ export interface PurchaseOrder {
   notes?: string;
 }
 
-export interface Supplier {
+export interface Supplier extends Archivable {
   id: string;
   name: string;
-  specialty: 'Rice Mills' | 'Feed Manufacturers' | 'Agri Distributors';
+  specialty: 'Rice Mills' | 'Food Manufacturers' | 'Agri Distributors';
   contactPerson: string;
   phone: string;
   email: string;
@@ -83,7 +103,7 @@ export interface Supplier {
   status: 'Active' | 'Inactive';
 }
 
-export interface Customer {
+export interface Customer extends Archivable {
   id: string;
   name: string;
   type: 'Walk-in' | 'Wholesale' | 'Farm Account';
@@ -105,6 +125,7 @@ export interface PosTransactionLine {
   sellingType: SellingType;
   sellingUnit: string;
   conversionFactorKg: number;
+  baseUnit?: string;
   weightKg: number;
   quantity: number;
   unitPrice: number;
@@ -148,9 +169,18 @@ export interface BirInvoiceSnapshot {
 export interface PosTransaction extends TransactionRecord {
   customerId: string;
   cashier: string;
+  cashierId?: string;
+  shiftId?: string;
+  returns?: { quantities: number[]; amount: number; at: string; shiftId?: string }[];
+  voided?: boolean;
+  refundedAt?: string;
+  refundShiftId?: string;
   registerId: string;
   pricingTier: TransactionSellingMode;
   transactionDate?: string;
+  soldAt?: string;
+  branchId?: string;
+  branchName?: string;
   discountAmount?: number;
   subtotal: number;
   taxAmount: number;
@@ -162,14 +192,15 @@ export interface PosTransaction extends TransactionRecord {
   lines: PosTransactionLine[];
 }
 
-export type StaffRole = 'Manager' | 'Cashier' | 'Warehouse';
+export type StaffRole = 'Owner' | 'Branch Manager' | 'Cashier';
 
-export interface StaffUser {
+export interface StaffUser extends Archivable {
   id: string;
   name: string;
   initials: string;
   email: string;
   role: StaffRole;
+  pausedBranchIds?: string[];
   assignedRegister: string;
   status: 'Active' | 'Inactive';
   lastActive: string;
@@ -191,7 +222,29 @@ export interface StoreSettings {
   bir: BirInvoiceSettings;
 }
 
+export interface RegisterShift {
+  branchId?: string;
+  id: string;
+  userId: string;
+  name: string;
+  register: string;
+  opened: string;
+  opening: number;
+  cash: number;
+  closed?: string;
+  counted?: number;
+  variance?: number;
+}
+
 export interface PosStoreState {
+  receiptFloor?: number;
+  orderFloor?: number;
+  branchId?: string;
+  branchOptions?: BranchOption[];
+  branches?: Branch[];
+  transfers?: StockTransfer[];
+  shifts?: RegisterShift[];
+  audit?: { at: string; actor: string; action: string; detail: string }[];
   products: Product[];
   stockMovements: StockMovement[];
   purchaseOrders: PurchaseOrder[];

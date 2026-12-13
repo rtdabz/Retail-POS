@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
-import { useAsyncQuery } from '../../hooks/useAsyncQuery';
-import { fetchSalesSeries } from '../../services/dashboardService';
+import { useAllRecords } from '../../hooks/usePosStore';
+import { periodSales } from '../../services/salesMetrics';
 import type { ChartPeriod } from '../../types/dashboard';
 import {
   CHART_COLORS,
@@ -9,8 +9,6 @@ import {
   formatQuantity,
 } from '../analytics';
 import { AreaChart, ChartContainer, ChartLegend, LineChart } from '../charts';
-import { ChartSkeleton } from '../skeletons';
-import { AsyncStateBoundary } from '../ui/AsyncStateBoundary';
 import { SegmentedControl } from '../ui/SegmentedControl';
 
 const PERIOD_OPTIONS: { id: ChartPeriod; label: string }[] = [
@@ -30,48 +28,35 @@ export function SalesChart() {
   const [period, setPeriod] = useState<ChartPeriod>('7d');
   const [metricView, setMetricView] = useState<ChartMetricView>('revenue');
 
-  const { data, status, error, isRefetching, refetch } = useAsyncQuery({
-    queryKey: `sales-chart-${period}`,
-    fetcher: (signal) => fetchSalesSeries(period, signal),
-    keepPreviousData: true,
-    isEmpty: (series) => series.length === 0,
-  });
-
-  const series = data ?? [];
+  const store = useAllRecords();
+  const day = new Date().toDateString();
+  const { series, byProduct } = useMemo(() => periodSales(store, period), [store, period, day]);
 
   const stats = useMemo(() => {
     const total = series.reduce((sum, d) => sum + d.totalSales, 0);
     const rice = series.reduce((sum, d) => sum + d.riceSales, 0);
-    const feeds = series.reduce((sum, d) => sum + d.feedSales, 0);
+    const other = store.products.reduce((sum, product) =>
+      product.category === 'Rice' ? sum : sum + (byProduct.get(product.id)?.revenue ?? 0), 0);
     const tx = series.reduce((sum, d) => sum + d.transactions, 0);
-    return { total, rice, feeds, tx };
-  }, [series]);
+    return { total, rice, other, tx };
+  }, [series, store.products, byProduct]);
 
   const legendItems =
     metricView === 'revenue'
       ? [
           { key: 'total', label: 'Total Revenue', color: CHART_COLORS.brand },
-          { key: 'rice', label: 'Rice Baseline', color: CHART_COLORS.brandSoft, dashed: true },
+          { key: 'rice', label: 'Rice line sales', color: CHART_COLORS.brandSoft, dashed: true },
         ]
       : [{ key: 'orders', label: 'Receipts Count', color: CHART_COLORS.slate }];
 
   return (
-    <AsyncStateBoundary
-      status={status}
-      skeleton={<ChartSkeleton variant="area" />}
-      error={error}
-      onRetry={refetch}
-      emptyTitle="No sales data for this period"
-      emptyDescription="Try switching to another timeframe or check back after the next register shift."
-    >
       <ChartContainer
         title="Sales Performance"
         description={
           metricView === 'revenue'
-            ? 'Gross POS revenue & rice vs. feeds category split'
+            ? 'Paid receipts by sale date · category amounts before VAT'
             : 'Completed register receipts volume across period'
         }
-        isRefetching={isRefetching}
         height={225}
         headerAction={
           <div className="flex flex-wrap items-center gap-2">
@@ -114,12 +99,12 @@ export function SalesChart() {
             <div>
               <div className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-500">
                 <span className="h-2 w-2 rounded-full bg-zinc-400" />
-                Feeds Sales
+                Other categories
               </div>
               <div className="mt-0.5 text-sm font-semibold text-zinc-800 tabular-nums">
-                {formatCurrency(stats.feeds, 0)}
+                {formatCurrency(stats.other, 0)}
                 <span className="ml-1 text-[11px] font-normal text-zinc-400">
-                  ({stats.total > 0 ? Math.round((stats.feeds / stats.total) * 100) : 0}%)
+                  ({stats.total > 0 ? Math.round((stats.other / stats.total) * 100) : 0}%)
                 </span>
               </div>
             </div>
@@ -190,6 +175,6 @@ export function SalesChart() {
           />
         )}
       </ChartContainer>
-    </AsyncStateBoundary>
+
   );
 }

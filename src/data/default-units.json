@@ -1,0 +1,224 @@
+{
+  "version": 1,
+  "description": "Default measurement units and packaging presets for the POS product form.",
+  "units": [
+    {
+      "name": "Kilogram",
+      "abbreviation": "kg",
+      "type": "weight"
+    },
+    {
+      "name": "Gram",
+      "abbreviation": "g",
+      "type": "weight"
+    },
+    {
+      "name": "Liter",
+      "abbreviation": "L",
+      "type": "volume"
+    },
+    {
+      "name": "Milliliter",
+      "abbreviation": "mL",
+      "type": "volume"
+    },
+    {
+      "name": "Piece",
+      "abbreviation": "pc",
+      "type": "count"
+    },
+    {
+      "name": "Pack",
+      "abbreviation": "pack",
+      "type": "packaging"
+    },
+    {
+      "name": "Box",
+      "abbreviation": "box",
+      "type": "packaging"
+    },
+    {
+      "name": "Bottle",
+      "abbreviation": "bottle",
+      "type": "packaging"
+    },
+    {
+      "name": "Can",
+      "abbreviation": "can",
+      "type": "packaging"
+    },
+    {
+      "name": "Sachet",
+      "abbreviation": "sachet",
+      "type": "packaging"
+    },
+    {
+      "name": "Dozen",
+      "abbreviation": "dozen",
+      "type": "count"
+    },
+    {
+      "name": "Sack",
+      "abbreviation": "sack",
+      "type": "packaging"
+    },
+    {
+      "name": "Bag",
+      "abbreviation": "bag",
+      "type": "packaging"
+    },
+    {
+      "name": "Case",
+      "abbreviation": "case",
+      "type": "packaging"
+    },
+    {
+      "name": "Bundle",
+      "abbreviation": "bundle",
+      "type": "packaging"
+    },
+    {
+      "name": "Roll",
+      "abbreviation": "roll",
+      "type": "packaging"
+    },
+    {
+      "name": "Tray",
+      "abbreviation": "tray",
+      "type": "packaging"
+    },
+    {
+      "name": "Tub",
+      "abbreviation": "tub",
+      "type": "packaging"
+    },
+    {
+      "name": "Container",
+      "abbreviation": "container",
+      "type": "packaging"
+    }
+  ],
+  "packaging_presets": [
+    {
+      "category": "Rice",
+      "base_retail_unit": "kg",
+      "wholesale_options": [
+        {
+          "unit": "sack",
+          "capacity": 25,
+          "capacity_unit": "kg",
+          "pack_label": "25 kg sack"
+        },
+        {
+          "unit": "sack",
+          "capacity": 50,
+          "capacity_unit": "kg",
+          "pack_label": "50 kg sack"
+        },
+        {
+          "unit": "bag",
+          "capacity": 5,
+          "capacity_unit": "kg",
+          "pack_label": "5 kg bag"
+        },
+        {
+          "unit": "bag",
+          "capacity": 10,
+          "capacity_unit": "kg",
+          "pack_label": "10 kg bag"
+        }
+      ]
+    },
+    {
+      "category": "Beverages",
+      "base_retail_unit": "bottle",
+      "wholesale_options": [
+        {
+          "unit": "case",
+          "capacity": 12,
+          "capacity_unit": "bottle",
+          "pack_label": "12-bottle case"
+        },
+        {
+          "unit": "case",
+          "capacity": 24,
+          "capacity_unit": "bottle",
+          "pack_label": "24-bottle case"
+        }
+      ]
+    },
+    {
+      "category": "Food & Grocery",
+      "base_retail_unit": "piece",
+      "wholesale_options": [
+        {
+          "unit": "box",
+          "capacity": 24,
+          "capacity_unit": "piece",
+          "pack_label": "24-piece box"
+        },
+        {
+          "unit": "box",
+          "capacity": 48,
+          "capacity_unit": "piece",
+          "pack_label": "48-piece box"
+        }
+      ]
+    },
+    {
+      "category": "Dairy & Eggs",
+      "base_retail_unit": "piece",
+      "wholesale_options": [
+        {
+          "unit": "tray",
+          "capacity": 30,
+          "capacity_unit": "piece",
+          "pack_label": "30-piece tray"
+        },
+        {
+          "unit": "box",
+          "capacity": 12,
+          "capacity_unit": "piece",
+          "pack_label": "12-piece box"
+        }
+      ]
+    },
+    {
+      "category": "Snacks & Sweets",
+      "base_retail_unit": "pack",
+      "wholesale_options": [
+        {
+          "unit": "box",
+          "capacity": 12,
+          "capacity_unit": "pack",
+          "pack_label": "12-pack box"
+        },
+        {
+          "unit": "box",
+          "capacity": 24,
+          "capacity_unit": "pack",
+          "pack_label": "24-pack box"
+        }
+      ]
+    }
+  ],
+  "conversion_rules": {
+    "description": "The wholesale capacity is the number of base retail units deducted from stock when one wholesale unit is sold.",
+    "examples": [
+      {
+        "retail_unit": "kg",
+        "wholesale_unit": "sack",
+        "capacity": 25,
+        "capacity_unit": "kg",
+        "stock_deduction_per_wholesale_sale": 25
+      },
+      {
+        "retail_unit": "bottle",
+        "wholesale_unit": "case",
+        "capacity": 24,
+        "capacity_unit": "bottle",
+        "stock_deduction_per_wholesale_sale": 24
+      }
+    ]
+  }
+}

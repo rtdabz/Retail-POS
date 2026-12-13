@@ -76,7 +76,7 @@ export function RecentTransactions({
               <tr className="border-b border-zinc-100 bg-zinc-50/60 text-[11px] font-semibold uppercase tracking-[0.04em] text-zinc-500">
                 <th className="py-2.5 pl-5 pr-3">Receipt</th>
                 <th className="px-3 py-2.5">Customer</th>
-                <th className="px-3 py-2.5">Items &amp; Weight</th>
+                <th className="px-3 py-2.5">Items &amp; Quantity</th>
                 <th className="px-3 py-2.5">Payment</th>
                 <th className="px-3 py-2.5">Status</th>
                 <th className="px-3 py-2.5 text-right">Amount</th>
@@ -115,7 +115,7 @@ export function RecentTransactions({
                           {tx.itemsSummary}
                         </div>
                         <div className="text-[11px] text-zinc-400 tabular-nums">
-                          {tx.totalWeightKg} kg total
+                          {tx.quantitySummary ?? `${tx.totalWeightKg} kg`} total
                         </div>
                       </td>
                       <td className="whitespace-nowrap px-3 py-3 text-xs text-zinc-600">
@@ -127,7 +127,7 @@ export function RecentTransactions({
                         </Badge>
                       </td>
                       <td className="whitespace-nowrap px-3 py-3 text-right font-semibold text-zinc-900 tabular-nums">
-                        ${tx.amount.toFixed(2)}
+                        ₱{tx.amount.toFixed(2)}
                       </td>
                       <td className="whitespace-nowrap py-3 pl-3 pr-5 text-right text-xs text-zinc-400 tabular-nums">
                         {tx.timestamp}
@@ -148,13 +148,13 @@ export function RecentTransactions({
                                 <div>
                                   <span className="text-[11px] text-zinc-400">Register &amp; Cashier</span>
                                   <div className="font-medium text-zinc-800">
-                                    Register 01 · Elena Santos
+                                    Register 01 · Richie Dadubo
                                   </div>
                                 </div>
                                 <div>
-                                  <span className="text-[11px] text-zinc-400">Dispatch Weight</span>
+                                  <span className="text-[11px] text-zinc-400">Dispatch Quantity</span>
                                   <div className="font-medium text-zinc-800 tabular-nums">
-                                    {tx.totalWeightKg} kg
+                                    {tx.quantitySummary ?? `${tx.totalWeightKg} kg`}
                                   </div>
                                 </div>
                               </div>

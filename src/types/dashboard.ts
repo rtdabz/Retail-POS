@@ -1,13 +1,17 @@
+import type { ProductCategory } from './pos';
 export type NavItemId =
   | 'overview'
   | 'pos'
   | 'products'
+  | 'add-product'
+  | 'edit-product'
   | 'inventory'
   | 'purchases'
   | 'suppliers'
   | 'customers'
   | 'sales-history'
   | 'reports'
+  | 'branches'
   | 'users'
   | 'settings'
   | 'ai-assistant';
@@ -41,7 +45,6 @@ export interface SalesDataPoint {
   fullLabel: string;
   totalSales: number;
   riceSales: number;
-  feedSales: number;
   transactions: number;
 }
 
@@ -52,6 +55,7 @@ export interface TransactionRecord {
   customerType: 'Walk-in' | 'Wholesale' | 'Farm Account';
   itemsSummary: string;
   totalWeightKg: number;
+  quantitySummary?: string;
   paymentMethod: 'Cash' | 'Card' | 'Bank Transfer' | 'Credit Terms';
   amount: number;
   status: 'Completed' | 'Pending' | 'Refunded';
@@ -62,7 +66,7 @@ export interface TopProduct {
   id: string;
   sku: string;
   name: string;
-  category: 'Rice' | 'Feeds';
+  category: ProductCategory;
   packSize: string;
   unitsSold: number;
   unitLabel?: string;
@@ -75,7 +79,7 @@ export interface LowStockItem {
   id: string;
   sku: string;
   name: string;
-  category: 'Rice' | 'Feeds';
+  category: ProductCategory;
   currentStock: number;
   reorderPoint: number;
   unitLabel: string;
@@ -96,7 +100,7 @@ export interface OutOfStockItem {
   id: string;
   sku: string;
   name: string;
-  category: 'Rice' | 'Feeds';
+  category: ProductCategory;
   reorderPoint: number;
   unitLabel: string;
   supplier: string;
@@ -125,6 +129,7 @@ export interface CategoryReportItem {
   category: string;
   skus: number;
   stockUnits: number;
+  stockSummary?: string;
   revenueToday: number;
   sharePercent: number;
 }

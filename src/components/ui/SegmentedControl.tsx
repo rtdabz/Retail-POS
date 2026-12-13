@@ -74,6 +74,17 @@ export function SegmentedControl<T extends string>({
             type="button"
             role="tab"
             aria-selected={isActive}
+            onKeyDown={event => {
+              const current = options.indexOf(opt);
+              const index = event.key === 'ArrowRight' ? (current + 1) % options.length
+                : event.key === 'ArrowLeft' ? (current + options.length - 1) % options.length
+                : event.key === 'Home' ? 0 : event.key === 'End' ? options.length - 1 : -1;
+              if (index < 0) return;
+              event.preventDefault();
+              const next = options[index].id;
+              onChange(next);
+              buttonRefs.current[next]?.focus();
+            }}
             onClick={() => onChange(opt.id)}
             className={`relative z-10 rounded-md font-medium transition-colors duration-150 cursor-pointer select-none active:scale-[0.98] motion-reduce:active:scale-100 ${paddingClass} ${
               isActive ? 'font-semibold text-[#14532D]' : 'text-[#64748B] hover:text-[#1F2937]'

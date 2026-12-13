@@ -1,11 +1,10 @@
-import { AlertCircle, RotateCcw, Save, ShieldCheck } from 'lucide-react';
-import { useState } from 'react';
+import { AlertCircle, Save, ShieldCheck } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { SettingsSkeleton } from '../components/skeletons';
 import { AsyncStateBoundary } from '../components/ui/AsyncStateBoundary';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/Card';
-import { ConfirmModal } from '../components/ui/modal';
 import { FormField, Input, Select, Textarea } from '../components/ui/FormField';
 import { useAsyncQuery } from '../hooks/useAsyncQuery';
 import { usePosStore } from '../hooks/usePosStore';
@@ -14,17 +13,17 @@ import { posStore } from '../services/posStore';
 import type {
   BirInvoiceSettings,
   BirRegistrationStatus,
-  StoreSettings,
   ThermalPaperSize,
 } from '../types/pos';
 import {
   DEFAULT_BIR_SETTINGS,
   getActiveDocumentMode,
   getTaxClassificationForStatus,
-  validateBirSettings,
+  birSettingsIssue,
 } from '../utils/receiptDocument';
 
 interface SettingsModuleProps {
+  onDirtyChange: (dirty: boolean) => void;
   onNotify?: (message: string) => void;
 }
 
@@ -35,10 +34,10 @@ const SETTINGS_NAV: { id: SettingsTab; label: string; description: string }[] = 
   { id: 'pos', label: 'POS & Receipt Rules', description: 'Paper size, VAT rule, and slip note' },
   { id: 'invoice', label: 'Invoice & BIR', description: 'BIR status, ATP, and serial range' },
   { id: 'alerts', label: 'Inventory Thresholds', description: 'Reorder defaults and stock alerts' },
-  { id: 'sync', label: 'Offline & Sync', description: 'Local cache persistence and reset' },
+  { id: 'sync', label: 'Data & backup', description: 'Local SQLite snapshots' },
 ];
 
-export default function SettingsModule({ onNotify }: SettingsModuleProps) {
+export default function SettingsModule({ onNotify, onDirtyChange }: SettingsModuleProps) {
   const store = usePosStore();
   const initialBir = store.settings.bir ?? DEFAULT_BIR_SETTINGS;
 
@@ -63,7 +62,6 @@ export default function SettingsModule({ onNotify }: SettingsModuleProps) {
   const [defaultPaperSize, setDefaultPaperSize] = useState<ThermalPaperSize>(
     store.settings.defaultPaperSize ?? '80mm'
   );
-  const [autoSync, setAutoSync] = useState(store.settings.autoSyncOffline);
   const [alertsEnabled, setAlertsEnabled] = useState(store.settings.lowStockAlertsEnabled);
 
   const [birStatus, setBirStatus] = useState<BirRegistrationStatus>(initialBir.status);
@@ -86,37 +84,6 @@ export default function SettingsModule({ onNotify }: SettingsModuleProps) {
   );
 
   const [formError, setFormError] = useState<string | null>(null);
-  const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
-
-  const syncFormFromSettings = (next: StoreSettings) => {
-    const nextBir = next.bir ?? DEFAULT_BIR_SETTINGS;
-    setStoreName(next.storeName);
-    setBranchName(next.branchName);
-    setStoreAddress(next.storeAddress ?? '');
-    setStoreContact(next.storeContact ?? '');
-    setRegisterId(next.registerId);
-    setTaxRate(String(next.taxRatePercent));
-    setDailyTarget(String(next.dailySalesTarget));
-    setReorderDefault(String(next.defaultReorderPoint));
-    setReceiptFooter(next.receiptFooter);
-    setDefaultPaperSize(next.defaultPaperSize ?? '80mm');
-    setAutoSync(next.autoSyncOffline);
-    setAlertsEnabled(next.lowStockAlertsEnabled);
-    setBirStatus(nextBir.status);
-    setAuthorizationVerified(nextBir.authorizationVerified);
-    setRegisteredBusinessName(nextBir.registeredBusinessName);
-    setTradeName(nextBir.tradeName);
-    setRegisteredAddress(nextBir.registeredAddress);
-    setTin(nextBir.tin);
-    setBranchCode(nextBir.branchCode);
-    setAtpNumber(nextBir.atpNumber);
-    setAtpDateIssued(nextBir.atpDateIssued);
-    setSerialStart(nextBir.serialStart);
-    setSerialEnd(nextBir.serialEnd);
-    setNextSerialNumber(String(nextBir.nextSerialNumber || 1));
-    setFormError(null);
-  };
-
   const previewBirDraft: BirInvoiceSettings = {
     status: birStatus,
     authorizationVerified: birStatus === 'Unverified' ? false : authorizationVerified,
@@ -146,7 +113,29 @@ export default function SettingsModule({ onNotify }: SettingsModuleProps) {
     setFormError(null);
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    if (!dirty) return;
+    onDirtyChange(true);
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => {
+      onDirtyChange(false);
+      window.removeEventListener('beforeunload', warn);
+    };
+  }, [dirty, onDirtyChange]);
+
+  function showError(tab: SettingsTab, field: string, message: string) {
+    setActiveTab(tab);
+    setFormError(message);
+    requestAnimationFrame(() => document.getElementById('set-' + field)?.focus());
+  }
+
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     const parsedTax = canEditVatRate ? Number(taxRate) : 0;
     const parsedTarget = Number(dailyTarget);
@@ -154,19 +143,19 @@ export default function SettingsModule({ onNotify }: SettingsModuleProps) {
     const parsedNextSerial = Number(nextSerialNumber);
 
     if (!storeName.trim() || !branchName.trim() || !registerId.trim()) {
-      setFormError('Store name, branch name, and register ID are required.');
+      showError('store', !storeName.trim() ? 'store-name' : !branchName.trim() ? 'branch' : 'reg', 'Store name, branch name, and register ID are required.');
       return;
     }
     if (!Number.isFinite(parsedTax) || parsedTax < 0 || parsedTax > 50) {
-      setFormError('Tax rate must be between 0% and 50%.');
+      showError('pos', 'tax', 'Tax rate must be between 0% and 50%.');
       return;
     }
     if (!Number.isFinite(parsedTarget) || parsedTarget <= 0) {
-      setFormError('Daily sales target must be greater than zero.');
+      showError('pos', 'target', 'Daily sales target must be greater than zero.');
       return;
     }
     if (!Number.isFinite(parsedReorder) || parsedReorder < 0) {
-      setFormError('Default reorder threshold cannot be negative.');
+      showError('alerts', 'reorder', 'Default reorder threshold cannot be negative.');
       return;
     }
 
@@ -174,13 +163,15 @@ export default function SettingsModule({ onNotify }: SettingsModuleProps) {
       ...previewBirDraft,
       nextSerialNumber: Number.isFinite(parsedNextSerial) ? parsedNextSerial : NaN,
     };
-    const birError = validateBirSettings(birPayload);
+    const birError = birSettingsIssue(birPayload);
     if (birError) {
-      setFormError(birError);
+      showError('invoice', 'bir-' + birError.field, birError.message);
       return;
     }
 
-    posStore.updateSettings({
+    if (saving) return;
+    setSaving(true);
+    try { await posStore.updateSettings({
       storeName: storeName.trim(),
       branchName: branchName.trim(),
       storeAddress: storeAddress.trim(),
@@ -191,10 +182,11 @@ export default function SettingsModule({ onNotify }: SettingsModuleProps) {
       defaultReorderPoint: parsedReorder,
       receiptFooter: receiptFooter.trim(),
       defaultPaperSize,
-      autoSyncOffline: autoSync,
+      autoSyncOffline: false,
       lowStockAlertsEnabled: alertsEnabled,
       bir: birPayload,
-    });
+    }); } catch { return; } finally { setSaving(false); }
+    setDirty(false);
 
     if (!canEditVatRate) {
       setTaxRate('0');
@@ -238,7 +230,8 @@ export default function SettingsModule({ onNotify }: SettingsModuleProps) {
         </div>
 
         {/* Right Form Panel */}
-        <form onSubmit={handleSave} className="space-y-5 lg:col-span-9">
+        <form onChange={() => { setDirty(true); setFormError(null); }} onSubmit={handleSave} className="space-y-5 lg:col-span-9">
+          <fieldset disabled={saving} className="min-w-0">
           {activeTab === 'store' && (
             <Card>
               <CardHeader>
@@ -353,11 +346,11 @@ export default function SettingsModule({ onNotify }: SettingsModuleProps) {
                       onChange={(e) => setTaxRate(e.target.value)}
                     />
                   </FormField>
-                  <FormField label="Daily Revenue Target ($)" htmlFor="set-target">
+                  <FormField label="Daily Revenue Target (₱)" htmlFor="set-target">
                     <Input
                       id="set-target"
                       type="number"
-                      min="100"
+                      min="0.01" step="0.01"
                       value={dailyTarget}
                       onChange={(e) => setDailyTarget(e.target.value)}
                     />
@@ -586,9 +579,9 @@ export default function SettingsModule({ onNotify }: SettingsModuleProps) {
               </CardHeader>
               <CardContent className="space-y-4">
                 <FormField
-                  label="Default Reorder Threshold (kg)"
+                  label="Default Reorder Threshold (base units)"
                   htmlFor="set-reorder"
-                  hint="Applied in base kilograms when creating new products."
+                  hint="Uses each new product’s base unit."
                 >
                   <Input
                     id="set-reorder"
@@ -620,63 +613,25 @@ export default function SettingsModule({ onNotify }: SettingsModuleProps) {
           )}
 
           {activeTab === 'sync' && (
-            <Card>
-              <CardHeader>
-                <div>
-                  <CardTitle>Offline Storage &amp; Sync</CardTitle>
-                  <CardDescription>
-                    Local browser storage persistence ready for future Laravel/SQLite sync
-                  </CardDescription>
-                </div>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="flex items-center justify-between rounded-lg border border-zinc-200/80 px-4 py-3">
-                  <div>
-                    <div className="text-xs font-medium text-zinc-900">
-                      Offline-First Local Persistence
-                    </div>
-                    <div className="text-[11px] text-zinc-500">
-                      Automatically saves sales, inventory movements, and settings locally.
-                    </div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={autoSync}
-                    onChange={(e) => setAutoSync(e.target.checked)}
-                    className="h-4 w-4 accent-emerald-600 cursor-pointer"
-                  />
-                </div>
-
-                <div className="flex items-center justify-between rounded-lg border border-rose-200/80 bg-rose-50/40 px-4 py-3">
-                  <div>
-                    <div className="text-xs font-medium text-zinc-900">
-                      Reset Local Demo Store
-                    </div>
-                    <div className="text-[11px] text-zinc-500">
-                      Restore initial seed inventory, receipts, and settings.
-                    </div>
-                  </div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setResetConfirmOpen(true)}
-                  >
-                    <RotateCcw className="h-3.5 w-3.5 text-rose-600" />
-                    Reset Data
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
+            <Card><CardContent className="space-y-3">
+              <CardTitle>SQLite backups</CardTitle>
+              <p className="text-sm">The first saved change each day creates a local snapshot in your Windows user folder under .retail-pos. Keep a protected copy on another drive.</p>
+              <Button onClick={async () => {
+                try { await posStore.backup(); onNotify?.('Backup created.'); } catch { /* Workspace reports errors. */ }
+              }}>Create backup now</Button>
+            </CardContent></Card>
           )}
 
+          </fieldset>
           {formError && (
-            <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+            <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
               {formError}
             </div>
           )}
 
-          <div className="flex justify-end">
-            <Button variant="primary" size="md" type="submit">
+          <div className="sticky bottom-0 flex flex-wrap items-center justify-end gap-3 rounded-lg border border-slate-200 bg-white p-3">
+            {dirty && <span role="status" className="text-sm text-amber-800">Unsaved changes</span>}
+            <Button disabled={saving} variant="primary" size="md" type="submit">
               <Save className="h-3.5 w-3.5" />
               Save Settings
             </Button>
@@ -684,22 +639,6 @@ export default function SettingsModule({ onNotify }: SettingsModuleProps) {
         </form>
       </div>
 
-      <ConfirmModal
-        open={resetConfirmOpen}
-        onClose={() => setResetConfirmOpen(false)}
-        onConfirm={() => {
-          posStore.resetDemoData();
-          syncFormFromSettings(posStore.getState().settings);
-          setResetConfirmOpen(false);
-          onNotify?.('Local POS store reset to initial seed data.');
-        }}
-        title="Reset local store data?"
-        description="This clears local changes and restores the initial Rice & Feeds POS demo dataset."
-        tone="danger"
-        confirmLabel="Confirm Reset"
-      >
-        Any sales, inventory adjustments, or custom products added in this browser will be reset.
-      </ConfirmModal>
     </AsyncStateBoundary>
   );
 }

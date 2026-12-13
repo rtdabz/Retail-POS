@@ -1,3 +1,4 @@
+import { CategoryFilter } from '../ui/CategoryFilter';
 import { useState } from 'react';
 import { TOP_PRODUCTS } from '../../data/mockData';
 import type { TopProduct } from '../../types/dashboard';
@@ -5,22 +6,14 @@ import { formatCurrency } from '../analytics';
 import { ProgressBar } from '../progress';
 import { Badge } from '../ui/Badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../ui/Card';
-import { SegmentedControl } from '../ui/SegmentedControl';
 
-type CategoryFilter = 'All' | 'Rice' | 'Feeds';
-
-const CATEGORY_OPTIONS: { id: CategoryFilter; label: string }[] = [
-  { id: 'All', label: 'All' },
-  { id: 'Rice', label: 'Rice' },
-  { id: 'Feeds', label: 'Feeds' },
-];
 
 interface TopProductsProps {
   products?: TopProduct[];
 }
 
 export function TopProducts({ products = TOP_PRODUCTS }: TopProductsProps) {
-  const [filter, setFilter] = useState<CategoryFilter>('All');
+  const [filter, setFilter] = useState<string>('All');
 
   const items =
     filter === 'All'
@@ -35,19 +28,13 @@ export function TopProducts({ products = TOP_PRODUCTS }: TopProductsProps) {
           <CardDescription>Best movers by revenue today</CardDescription>
         </div>
 
-        <SegmentedControl
-          options={CATEGORY_OPTIONS}
-          value={filter}
-          onChange={setFilter}
-          size="xs"
-          ariaLabel="Product category filter"
-        />
+        <CategoryFilter value={filter} onChange={setFilter} />
       </CardHeader>
 
       <CardContent className="flex-1 space-y-3.5 pt-4">
         {items.length === 0 ? (
           <div className="flex h-48 items-center justify-center text-center text-xs text-zinc-500">
-            No {filter.toLowerCase()} products sold in this period.
+            {filter === 'All' ? 'No paid sales today.' : 'No paid sales in this category today.'}
           </div>
         ) : (
           items.map((product, index) => (

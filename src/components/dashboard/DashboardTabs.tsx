@@ -1,3 +1,5 @@
+import { useAuth } from '../../hooks/useAuth';
+import { canAccessNav } from '../../services/authService';
 import { Activity, AlertTriangle, BarChart3, LayoutGrid } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type ComponentType } from 'react';
 import type { DashboardTabId } from '../../types/dashboard';
@@ -15,7 +17,7 @@ const TABS: {
   icon: ComponentType<{ className?: string }>;
 }[] = [
   { id: 'overview', label: 'Overview', icon: LayoutGrid },
-  { id: 'attentions', label: 'Attentions', icon: AlertTriangle },
+  { id: 'attentions', label: 'Stock alerts', icon: AlertTriangle },
   { id: 'reports', label: 'Reports', icon: BarChart3 },
   { id: 'activity', label: 'Activity', icon: Activity },
 ];
@@ -26,6 +28,7 @@ export function DashboardTabs({
   onPreloadTab,
   attentionCount,
 }: DashboardTabsProps) {
+  const role = useAuth()?.role ?? 'Cashier';
   const buttonRefs = useRef<Partial<Record<DashboardTabId, HTMLButtonElement | null>>>({});
   const [underline, setUnderline] = useState<{ left: number; width: number; ready: boolean }>({
     left: 0,
@@ -62,7 +65,8 @@ export function DashboardTabs({
           />
         )}
 
-        {TABS.map((tab) => {
+        {TABS.filter(tab => (tab.id !== 'reports' || canAccessNav(role, 'reports')) &&
+          (tab.id !== 'activity' || canAccessNav(role, 'sales-history'))).map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
 

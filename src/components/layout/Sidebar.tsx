@@ -13,6 +13,7 @@ import {
   ScanBarcode,
   Settings,
   Truck,
+  Store,
   UserCog,
   Users,
 } from 'lucide-react';
@@ -21,7 +22,7 @@ import { NAV_GROUPS, NAV_ITEMS } from '../../data/mockData';
 import { useAuth } from '../../hooks/useAuth';
 import { usePosStore } from '../../hooks/usePosStore';
 import { preloadModule } from '../../modules/moduleRegistry';
-import { canAccessNav } from '../../services/authService';
+import { PRIMARY_NAV, sections } from '../../services/authService';
 import type { NavGroupId, NavItemId } from '../../types/dashboard';
 import { BrandLogo } from '../brand/BrandLogo';
 import { Avatar } from '../ui/Avatar';
@@ -38,12 +39,15 @@ const NAV_ICONS: Record<NavItemId, ComponentType<{ className?: string }>> = {
   overview: LayoutDashboard,
   pos: ScanBarcode,
   products: Package,
+  'add-product': Package,
+  'edit-product': Package,
   inventory: Boxes,
   purchases: ClipboardList,
   suppliers: Truck,
   customers: Users,
   'sales-history': Receipt,
   reports: BarChart3,
+  branches: Store,
   users: UserCog,
   settings: Settings,
   'ai-assistant': Bot,
@@ -58,7 +62,8 @@ export function Sidebar({
 }: SidebarProps) {
   const store = usePosStore();
   const session = useAuth();
-  const activeRole = session?.role ?? 'Manager';
+  const activeRole = session?.role ?? 'Cashier';
+  const selected = activeRole === 'Owner' ? sections[activeNav] ?? activeNav : activeNav;
   const navRef = useRef<HTMLElement>(null);
   const itemRefs = useRef<Partial<Record<NavItemId, HTMLButtonElement | null>>>({});
 
@@ -83,8 +88,8 @@ export function Sidebar({
   // Measure active item position relative to scrollable nav so the accent bar glides smoothly
   useLayoutEffect(() => {
     const navEl = navRef.current;
-    const activeEl = itemRefs.current[activeNav];
-    const activeItem = NAV_ITEMS.find((item) => item.id === activeNav);
+    const activeEl = itemRefs.current[selected];
+    const activeItem = NAV_ITEMS.find((item) => item.id === selected);
 
     if (!navEl || !activeEl || !activeItem) {
       setIndicator((prev) => ({ ...prev, visible: false }));
@@ -105,13 +110,13 @@ export function Sidebar({
       height: Math.max(0, itemRect.height - 12),
       visible: true,
     });
-  }, [activeNav, collapsed, openGroups]);
+  }, [selected, collapsed, openGroups]);
 
   return (
     <aside
       aria-label="Primary Sidebar"
       className={`fixed inset-y-0 left-0 z-30 flex flex-col border-r border-[#15803D]/35 bg-[var(--bg-sidebar)] text-white transition-[width] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none ${
-        collapsed ? 'w-[68px]' : 'w-[244px]'
+        collapsed ? 'w-[68px]' : 'w-[244px] max-xl:shadow-xl'
       }`}
     >
       {/* Brand header */}
@@ -122,11 +127,11 @@ export function Sidebar({
       >
         <button
           type="button"
-          onClick={() => onSelectNav('overview')}
+          onClick={() => onSelectNav(activeRole === 'Owner' ? 'overview' : 'pos')}
           className={`flex items-center gap-2.5 overflow-hidden text-left cursor-pointer transition-transform duration-150 active:scale-[0.985] motion-reduce:active:scale-100 focus:outline-none ${
             collapsed ? 'justify-center' : ''
           }`}
-          title="Rice & Feeds POS"
+          title="Retail POS"
         >
           <BrandLogo
             tone="dark"
@@ -166,22 +171,22 @@ export function Sidebar({
 
       {/* Navigation groups with animated sliding active bar */}
       <nav ref={navRef} className="relative flex-1 space-y-3.5 overflow-y-auto px-2.5 py-3.5">
-        {!collapsed && (
-          <span
-            aria-hidden="true"
-            className={`pointer-events-none absolute top-0 left-[14px] z-10 w-[3px] rounded-full bg-[#16A34A] transition-[transform,height,opacity] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none ${
-              indicator.visible ? 'opacity-100' : 'opacity-0'
-            }`}
-            style={{
-              height: `${indicator.height}px`,
-              transform: `translateY(${indicator.top}px)`,
-            }}
-          />
-        )}
+        <span
+          aria-hidden="true"
+          className={`pointer-events-none absolute top-0 left-[14px] z-10 w-[3px] rounded-full bg-[#16A34A] transition-[transform,height,opacity] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none ${
+            indicator.visible ? 'opacity-100' : 'opacity-0'
+          }`}
+          style={{
+            height: `${indicator.height}px`,
+            transform: `translateY(${indicator.top}px)`,
+          }}
+        />
 
         {NAV_GROUPS.map((group) => {
-          const items = NAV_ITEMS.filter(
-            (item) => item.group === group.id && canAccessNav(activeRole, item.id)
+          const items = NAV_ITEMS.map(item =>
+            activeRole === 'Cashier' && item.id === 'inventory' ? { ...item, label: 'Stock Lookup' } : item
+          ).filter(
+            (item) => item.group === group.id && PRIMARY_NAV[activeRole].includes(item.id)
           );
           if (items.length === 0) return null;
           const isOpen = collapsed || openGroups[group.id];
@@ -211,7 +216,8 @@ export function Sidebar({
                   <ul className="space-y-0.5">
                     {items.map((item) => {
                       const Icon = NAV_ICONS[item.id];
-                      const isActive = activeNav === item.id;
+                      // Nested pages use the parent marker without filling the row.
+                      const isActive = selected === item.id;
 
                       return (
                         <li key={item.id}>
@@ -223,13 +229,14 @@ export function Sidebar({
                             onMouseEnter={() => preloadModule(item.id)}
                             onFocus={() => preloadModule(item.id)}
                             onClick={() => onSelectNav(item.id)}
+                            aria-label={item.label}
                             title={collapsed ? item.label : undefined}
                             aria-current={isActive ? 'page' : undefined}
                             className={`group relative flex w-full items-center gap-2.5 rounded-lg py-2 text-[13px] transition-[background-color,color,box-shadow,transform] duration-150 ease-out active:scale-[0.985] motion-reduce:active:scale-100 motion-reduce:transition-none cursor-pointer ${
                               collapsed ? 'justify-center px-0' : 'pl-3.5 pr-2.5'
                             } ${
                               isActive
-                                ? 'bg-[#DCFCE7] font-semibold text-[#14532D] shadow-2xs'
+                                ? 'bg-white font-semibold text-[#14532D] shadow-2xs'
                                 : 'font-normal text-white/90 hover:bg-white/10 hover:text-white'
                             }`}
                           >
@@ -272,7 +279,7 @@ export function Sidebar({
       <div className="shrink-0 border-t border-white/10 p-2.5">
         {collapsed ? (
           <div className="flex flex-col items-center gap-2">
-            <Avatar initials={session?.initials ?? 'ES'} size="sm" />
+            <Avatar initials={session?.initials ?? 'RD'} size="sm" />
             <button
               type="button"
               onClick={onLogout}
@@ -286,13 +293,13 @@ export function Sidebar({
         ) : (
           <div className="flex items-center justify-between gap-2 rounded-lg bg-[#15803D]/35 px-2.5 py-2 ring-1 ring-white/15">
             <div className="flex min-w-0 items-center gap-2.5">
-              <Avatar initials={session?.initials ?? 'ES'} size="md" />
+              <Avatar initials={session?.initials ?? 'RD'} size="md" />
               <div className="min-w-0">
                 <div className="truncate text-xs font-semibold text-white">
-                  {session?.name ?? 'Elena Santos'}
+                  {session?.name ?? 'Operator'}
                 </div>
                 <div className="truncate text-[11px] text-[#DCFCE7]/80">
-                  {session?.role === 'Manager' ? 'Store Manager' : session?.role ?? 'Store Manager'}
+                  {session?.role}
                 </div>
               </div>
             </div>

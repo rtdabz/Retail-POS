@@ -1,21 +1,22 @@
-import { SALES_SERIES } from '../data/mockData';
 import { buildDashboardOverview, posStore } from './posStore';
 import type {
   CategoryReportItem,
-  ChartPeriod,
   InventoryWarningItem,
   KpiMetric,
   LowStockItem,
   NavItemId,
   OutOfStockItem,
   PaymentBreakdownItem,
-  SalesDataPoint,
   StoreActivityItem,
   TopProduct,
   TransactionRecord,
 } from '../types/dashboard';
 
 export interface DashboardOverviewPayload {
+  todaySales: number;
+  totalWeightKg: number;
+  soldSummary: string;
+  unpaid: number;
   kpis: KpiMetric[];
   topProducts: TopProduct[];
   recentTransactions: TransactionRecord[];
@@ -52,15 +53,7 @@ export async function fetchDashboardOverview(
   signal: AbortSignal
 ): Promise<DashboardOverviewPayload> {
   await waitWithSignal(450, signal);
-  return buildDashboardOverview(posStore.getState());
-}
-
-export async function fetchSalesSeries(
-  period: ChartPeriod,
-  signal: AbortSignal
-): Promise<SalesDataPoint[]> {
-  await waitWithSignal(320, signal);
-  return SALES_SERIES[period];
+  return buildDashboardOverview(posStore.getAllRecords());
 }
 
 export async function fetchModuleBootstrap(

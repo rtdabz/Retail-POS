@@ -19,6 +19,7 @@ const LazyTopProducts = lazy(loadTopProducts);
 
 interface OverviewTabProps {
   data: DashboardOverviewPayload;
+  onStockFilter: (filter: 'Low Stock' | 'Out of Stock') => void;
   onSelectTab: (tab: DashboardTabId) => void;
 }
 
@@ -29,7 +30,7 @@ const PAYMENT_SEGMENT_STYLE: Record<string, { colorClass: string; dotClass: stri
   'Credit Terms': { colorClass: 'bg-[#64748B]', dotClass: 'bg-[#64748B]' },
 };
 
-export function OverviewTab({ data, onSelectTab }: OverviewTabProps) {
+export function OverviewTab({ data, onSelectTab, onStockFilter }: OverviewTabProps) {
   const store = usePosStore();
 
   useEffect(() => {
@@ -37,7 +38,7 @@ export function OverviewTab({ data, onSelectTab }: OverviewTabProps) {
     void loadTopProducts();
   }, []);
 
-  const todaySalesNumeric = Number(data.kpis[0]?.value.replace(/[$,]/g, '') ?? 0);
+  const todaySalesNumeric = data.todaySales;
 
   const criticalCount = data.lowStockAlerts.filter((i) => i.severity === 'Critical').length;
   const outOfStockCount = data.outOfStockItems.length;
@@ -80,15 +81,16 @@ export function OverviewTab({ data, onSelectTab }: OverviewTabProps) {
             <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700">
               <Banknote className="h-3.5 w-3.5" />
             </span>
-            <div className="text-xs font-medium text-zinc-500">Payment Mix Today</div>
+            <div className="text-xs font-medium text-zinc-500">Paid orders today</div>
           </div>
 
           <div className="mt-3">
-            <SegmentedProgress
+            {data.todaySales > 0 ? <SegmentedProgress
               segments={paymentSegments}
               size="sm"
               ariaLabel="Payment mix distribution"
-            />
+            /> : <p className="text-sm text-slate-500">No paid orders yet</p>}
+            <p className="mt-2 text-xs text-slate-600">Unpaid credit today · ₱{data.unpaid.toFixed(2)}</p>
           </div>
         </div>
 
@@ -101,7 +103,7 @@ export function OverviewTab({ data, onSelectTab }: OverviewTabProps) {
               <span className="text-xs font-medium text-zinc-500">Daily Revenue Goal</span>
             </div>
             <span className="text-[11px] font-medium text-zinc-500 tabular-nums">
-              3,410 kg moved
+              {data.soldSummary} moved
             </span>
           </div>
 
@@ -109,8 +111,8 @@ export function OverviewTab({ data, onSelectTab }: OverviewTabProps) {
             <ProgressBar
               value={todaySalesNumeric}
               max={store.settings.dailySalesTarget}
-              label={`$${todaySalesNumeric.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
-              supportingText={`/ $${store.settings.dailySalesTarget.toLocaleString('en-US')} target`}
+              label={`₱${todaySalesNumeric.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+              supportingText={`/ ₱${store.settings.dailySalesTarget.toLocaleString('en-US')} target`}
               showPercent
               animateCounter
               size="md"
@@ -133,7 +135,9 @@ export function OverviewTab({ data, onSelectTab }: OverviewTabProps) {
             <div className="min-w-0">
               <div className="text-xs font-medium text-[#64748B]">Attention Queue</div>
               <div className="mt-1 text-sm font-semibold text-[#1F2937] tabular-nums">
-                {outOfStockCount} out of stock · {criticalCount} critical
+                <button className="underline underline-offset-4" onClick={() => onStockFilter('Out of Stock')}>{outOfStockCount} out of stock</button>
+                {' · '}
+                <button className="underline underline-offset-4" onClick={() => onStockFilter('Low Stock')}>{data.lowStockAlerts.length} low ({criticalCount} critical)</button>
               </div>
               <p className="mt-0.5 text-[11px] text-[#64748B] tabular-nums">
                 {totalAttentionCount} total alerts awaiting review

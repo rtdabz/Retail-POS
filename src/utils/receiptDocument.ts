@@ -4,7 +4,7 @@ import type {
   ReceiptDocumentMode,
   TaxClassification,
 } from '../types/pos';
-import { roundCurrency } from './unitConversion';
+import { roundCurrency } from './unitConversion.ts';
 
 export const DEFAULT_BIR_SETTINGS: BirInvoiceSettings = {
   status: 'Unverified',
@@ -64,41 +64,45 @@ export function formatOfficialSerial(
 }
 
 export function validateBirSettings(bir: BirInvoiceSettings): string | null {
+  return birSettingsIssue(bir)?.message ?? null;
+}
+
+export function birSettingsIssue(bir: BirInvoiceSettings) {
   if (bir.status === 'Unverified') {
     return null;
   }
 
   if (!bir.authorizationVerified) {
-    return 'Official BIR invoice mode requires confirming that registration details and BIR authorization (ATP) are verified.';
+    return { field: 'verified', message: 'Official BIR invoice mode requires confirming that registration details and BIR authorization (ATP) are verified.' };
   }
 
   if (!bir.registeredBusinessName.trim()) {
-    return 'Registered business name is required before enabling BIR invoice mode.';
+    return { field: 'biz', message: 'Registered business name is required before enabling BIR invoice mode.' };
   }
   if (!bir.registeredAddress.trim()) {
-    return 'Registered business address is required before enabling BIR invoice mode.';
+    return { field: 'addr', message: 'Registered business address is required before enabling BIR invoice mode.' };
   }
   if (!bir.tin.trim()) {
-    return 'TIN is required before enabling BIR invoice mode.';
+    return { field: 'tin', message: 'TIN is required before enabling BIR invoice mode.' };
   }
   if (!bir.branchCode.trim()) {
-    return 'Branch code is required before enabling BIR invoice mode.';
+    return { field: 'branch', message: 'Branch code is required before enabling BIR invoice mode.' };
   }
   if (!bir.atpNumber.trim()) {
-    return 'ATP or BIR invoice authorization reference is required.';
+    return { field: 'atp', message: 'ATP or BIR invoice authorization reference is required.' };
   }
   if (!bir.serialStart.trim() || !bir.serialEnd.trim()) {
-    return 'Approved invoice serial number range (start and end) is required.';
+    return { field: !bir.serialStart.trim() ? 'start' : 'end', message: 'Approved invoice serial number range (start and end) is required.' };
   }
 
   const startNum = Number(bir.serialStart.trim());
   const endNum = Number(bir.serialEnd.trim());
   if (!Number.isFinite(startNum) || !Number.isFinite(endNum) || startNum <= 0 || endNum < startNum) {
-    return 'Invoice serial range must contain valid ascending positive numbers.';
+    return { field: !Number.isFinite(startNum) || startNum <= 0 ? 'start' : 'end', message: 'Invoice serial range must contain valid ascending positive numbers.' };
   }
 
   if (!Number.isFinite(bir.nextSerialNumber) || bir.nextSerialNumber < startNum || bir.nextSerialNumber > endNum) {
-    return `Next invoice serial number must be between ${bir.serialStart} and ${bir.serialEnd}.`;
+    return { field: 'next', message: `Next invoice serial number must be between ${bir.serialStart} and ${bir.serialEnd}.` };
   }
 
   return null;

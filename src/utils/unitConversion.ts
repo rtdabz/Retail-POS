@@ -50,14 +50,33 @@ export function getAvailableSellingUnits(
   const safeStockKg = Math.max(0, product.stockKg);
   if (sellingType === 'Wholesale') {
     const cap = product.sackWeightKg > 0 ? product.sackWeightKg : 1;
-    return Math.floor(safeStockKg / cap);
+    // Stock and pack sizes use hundredths. Avoid losing a full pack to 0.3 / 0.1 rounding.
+    const capacity = Math.round(cap * 100);
+    return capacity > 0 ? Math.floor(Math.round(safeStockKg * 100) / capacity) : 0;
   }
   return roundKg(safeStockKg);
 }
 
-export function formatKg(kg: number): string {
-  const rounded = roundKg(kg);
-  return `${rounded.toLocaleString('en-US', { maximumFractionDigits: 2 })} kg`;
+export function formatKg(quantity: number, unit = 'kg'): string {
+  const roundedQuantity = roundKg(quantity);
+  return `${roundedQuantity.toLocaleString('en-US', { maximumFractionDigits: 2 })} ${plural(unit, roundedQuantity)}`;
+}
+
+export function quantitySummary(lines: { weightKg: number; baseUnit?: string }[]) {
+  const totals = new Map<string, number>();
+  for (const { weightKg, baseUnit = 'kg' } of lines) {
+    totals.set(baseUnit, (totals.get(baseUnit) ?? 0) + weightKg);
+  }
+  return Array.from(totals, ([unit, value]) => formatKg(value, unit)).join(' · ') || '0';
+}
+
+export function stockSummary(products: Pick<Product, 'stockKg' | 'retailUnit'>[]) {
+  return quantitySummary(products.map(p => ({ weightKg: p.stockKg, baseUnit: p.retailUnit })));
+}
+
+function plural(unit: string, quantity: number) {
+  if (Math.abs(quantity) === 1 || ['kg', 'g', 'L', 'mL', 'dozen'].includes(unit)) return unit;
+  return unit === 'box' ? 'boxes' : unit + 's';
 }
 
 export function formatSackEquivalent(
@@ -67,7 +86,7 @@ export function formatSackEquivalent(
 ): string {
   const cap = sackWeightKg > 0 ? sackWeightKg : 1;
   const sacks = roundKg(kg / cap);
-  const unitPlural = sacks === 1 ? wholesaleUnit : `${wholesaleUnit}s`;
+  const unitPlural = plural(wholesaleUnit, sacks);
   return `${sacks.toLocaleString('en-US', { maximumFractionDigits: 2 })} ${unitPlural}`;
 }
 
@@ -77,11 +96,13 @@ export function formatSellingQty(
   sellingType?: SellingType
 ): string {
   const rounded = roundKg(quantity);
-  const label =
-    sellingType === 'Retail' || sellingUnit === 'kg'
-      ? sellingUnit
-      : rounded === 1
-      ? sellingUnit
-      : `${sellingUnit}s`;
+  const label = sellingType === 'Retail' ? sellingUnit : plural(sellingUnit, rounded);
   return `${rounded.toLocaleString('en-US', { maximumFractionDigits: 2 })} ${label}`;
+}
+
+/** Physical contents for display only. Sealed SKUs still sell in whole units. */
+export function packContents(product: Product) {
+  return product.netWeightKg
+    ? formatKg(product.netWeightKg)
+    : formatKg(product.sackWeightKg, product.retailUnit);
 }
