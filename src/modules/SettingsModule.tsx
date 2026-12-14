@@ -1,4 +1,8 @@
-import { AlertCircle, Save, ShieldCheck } from 'lucide-react';
+import { AlertCircle, Download, Save, ShieldCheck } from 'lucide-react';
+import { useAuth } from '../hooks/useAuth';
+import { authService } from '../services/authService';
+import { downloadInstaller } from '../services/desktopInstaller';
+import { DeviceSettings } from './DeviceSettings';
 import { useEffect, useState } from 'react';
 import { SettingsSkeleton } from '../components/skeletons';
 import { AsyncStateBoundary } from '../components/ui/AsyncStateBoundary';
@@ -27,7 +31,7 @@ interface SettingsModuleProps {
   onNotify?: (message: string) => void;
 }
 
-type SettingsTab = 'store' | 'pos' | 'invoice' | 'alerts' | 'sync';
+type SettingsTab = 'store' | 'pos' | 'invoice' | 'alerts' | 'sync' | 'desktop' | 'devices';
 
 const SETTINGS_NAV: { id: SettingsTab; label: string; description: string }[] = [
   { id: 'store', label: 'Store Profile', description: 'Branch identity, address, and contact' },
@@ -35,9 +39,57 @@ const SETTINGS_NAV: { id: SettingsTab; label: string; description: string }[] = 
   { id: 'invoice', label: 'Invoice & BIR', description: 'BIR status, ATP, and serial range' },
   { id: 'alerts', label: 'Inventory Thresholds', description: 'Reorder defaults and stock alerts' },
   { id: 'sync', label: 'Data & backup', description: 'Local SQLite snapshots' },
+  { id: 'desktop', label: 'Desktop installer', description: 'Retail POS for Windows' },
+  { id: 'devices', label: 'Devices', description: 'Connect cashier computers' },
 ];
 
+function DesktopInstaller() {
+  const [downloading, setDownloading] = useState(false);
+  const [error, setError] = useState('');
+  const desktop = 'retailPosDesktop' in window && window.retailPosDesktop === true;
+
+  async function download() {
+    setDownloading(true);
+    setError('');
+    try {
+      await downloadInstaller();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Download failed. Try again.');
+    } finally {
+      setDownloading(false);
+    }
+  }
+
+  return (
+    <div className="lg:col-span-9">
+      <Card>
+        <CardHeader>
+          <div>
+            <CardTitle>Retail POS for Windows</CardTitle>
+            <CardDescription>Desktop app · Windows x64</CardDescription>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-4 text-sm text-zinc-600">
+          {desktop ? <p>You’re running the desktop app. To get the installer, open Owner Settings in the browser on the original register.</p> : (
+            <>
+              <p>Run the installer on the cashier computer. Select <strong>Connect to existing business</strong> and paste a code from Settings → Devices. Keep the host online while cashiers work.</p>
+              <p>On the owner computer, the app opens the local live store for this Windows account. Choose a new business only if you want a separate store.</p>
+              {authService.isTestStore() && <p className="text-amber-800">This is a test store. Codes issued here connect cashiers to test records. The installer does not copy those records into a live store.</p>}
+              <Button variant="primary" isLoading={downloading} onClick={download}>
+                {!downloading && <Download className="h-4 w-4" />}
+                {downloading ? 'Preparing download…' : 'Download installer (.exe)'}
+              </Button>
+              {error && <p role="alert" className="text-rose-700">{error}</p>}
+            </>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
 export default function SettingsModule({ onNotify, onDirtyChange }: SettingsModuleProps) {
+  const owner = useAuth()?.role === 'Owner';
   const store = usePosStore();
   const initialBir = store.settings.bir ?? DEFAULT_BIR_SETTINGS;
 
@@ -209,6 +261,7 @@ export default function SettingsModule({ onNotify, onDirtyChange }: SettingsModu
         <div className="lg:col-span-3">
           <div className="space-y-1 rounded-xl border border-zinc-200/85 bg-white p-2 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
             {SETTINGS_NAV.map((item) => {
+              if ((item.id === 'desktop' || item.id === 'devices') && !owner) return null;
               const isActive = activeTab === item.id;
               return (
                 <button
@@ -229,7 +282,9 @@ export default function SettingsModule({ onNotify, onDirtyChange }: SettingsModu
           </div>
         </div>
 
-        {/* Right Form Panel */}
+        {activeTab === 'desktop' && owner && <DesktopInstaller />}
+        {activeTab === 'devices' && owner && <DeviceSettings />}
+        {activeTab !== 'desktop' && activeTab !== 'devices' && (
         <form onChange={() => { setDirty(true); setFormError(null); }} onSubmit={handleSave} className="space-y-5 lg:col-span-9">
           <fieldset disabled={saving} className="min-w-0">
           {activeTab === 'store' && (
@@ -637,6 +692,7 @@ export default function SettingsModule({ onNotify, onDirtyChange }: SettingsModu
             </Button>
           </div>
         </form>
+        )}
       </div>
 
     </AsyncStateBoundary>

@@ -87,6 +87,10 @@ async function request(action: string, args: unknown[] = [], approval?: string) 
     if (pendingKey && sessionStorage.getItem(pendingKey) === requestId) sessionStorage.removeItem(pendingKey);
     if (binding !== session?.binding) throw new Error('Operator changed. Reload the register.');
     if (!response.ok) {
+      if (response.status === 410) {
+        apply({});
+        window.dispatchEvent(new Event('device-revoked'));
+      }
       if (response.status === 401) apply({});
       if (response.status === 409 && session) await refresh();
       throw new Error(reply.error);

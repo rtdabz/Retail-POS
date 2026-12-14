@@ -19,12 +19,23 @@ try {
   let unresolved = 0;
   if (schema === 2) {
     if (db.prepare('PRAGMA foreign_key_check').get()) throw new Error('Invalid inventory references.');
-    const {expected,actual} = db.prepare(`SELECT (SELECT count(*) FROM products)*(SELECT count(*) FROM branches) expected,
-      (SELECT count(*) FROM branch_inventories) actual`).get();
-    if (expected !== actual) throw new Error('Missing branch inventory rows.');
+    // Branches only stock assigned products. Every product and every recorded
+    // movement must still have a corresponding inventory row.
+    const missing = db.prepare(`SELECT 1 FROM products p WHERE NOT EXISTS
+      (SELECT 1 FROM branch_inventories i WHERE i.product_id=p.id)
+      UNION ALL SELECT 1 FROM stock_movements m WHERE NOT EXISTS
+      (SELECT 1 FROM branch_inventories i WHERE i.product_id=m.product_id AND i.branch_id=m.branch_id)
+      LIMIT 1`).get();
+    if (missing) throw new Error('Missing branch inventory rows.');
     unresolved = db.prepare("SELECT count(*) n FROM legacy_history WHERE kind='transactions'").get().n;
   }
   mkdirSync(resolve(destination), { mode:0o700 });
-  db.prepare('VACUUM INTO ?').run(join(resolve(destination),'store.sqlite'));
+  const restored = join(resolve(destination),'store.sqlite');
+  db.prepare('VACUUM INTO ?').run(restored);
+  // A restored snapshot must never re-enable sharing or resurrect revoked credentials.
+  const copy = new DatabaseSync(restored);
+  try {
+    copy.exec('DROP TABLE IF EXISTS register_devices; DROP TABLE IF EXISTS register_sharing;');
+  } finally { copy.close(); }
   console.log('Recovered ' + (count + unresolved) + ' receipts. Set POS_DATA_DIR to ' + resolve(destination));
 } finally { db.close(); }

@@ -8,10 +8,11 @@ const dist = fileURLToPath(new URL('../dist/', import.meta.url));
 const mime = { '.css':'text/css', '.js':'text/javascript', '.html':'text/html', '.svg':'image/svg+xml', '.png':'image/png', '.woff2':'font/woff2',
   '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
 
-export function createRegisterServer() {
+export function createRegisterServer({ onFirstRun, connection, saveConnection, directory, network } = {}) {
   if (!existsSync(join(dist, 'index.html'))) throw new Error('Run npm run build first.');
 
-  const api = createApi();
+  const api = createApi(directory, undefined, { connection, saveConnection, network });
+  if (!connection && onFirstRun && api.needsSetup()) onFirstRun(api.issueOwnerLink());
   const server = createServer((req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');

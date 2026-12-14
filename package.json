@@ -9,6 +9,7 @@
     "setup:owner": "node server/setup-owner.mjs",
     "start": "node server/start.mjs",
     "desktop": "npm run build && node electron/launch.mjs",
+    "desktop:installer": "npm run build && electron-builder --config electron/builder.mjs --win --x64 --publish never",
     "desktop:test": "npm run build && node electron/launch.mjs --test-store",
     "test": "node --test tests/*.test.mjs",
     "recover": "node server/recover.mjs",
@@ -18,6 +19,7 @@
   "dependencies": {
     "fflate": "^0.8.3",
     "lucide-react": "^0.553.0",
+    "node-forge": "^1.4.4",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "recharts": "^3.11.1"
@@ -28,6 +30,7 @@
     "@types/react-dom": "^19.2.2",
     "@vitejs/plugin-react": "^5.1.0",
     "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
     "tailwindcss": "^4.1.17",
     "typescript": "~5.9.3"
   }

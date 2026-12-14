@@ -4,6 +4,11 @@ import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomBytes, scryptSync, timingSafeEqual, randomUUID } from 'node:crypto';
 import { mkdirSync, existsSync } from 'node:fs';
 import { dataDir, testStore } from './store-directory.mjs';
+import { installerDirectory, installerName } from './installer.mjs';
+import { deviceRegistry } from './devices.mjs';
+import { forward, pairDevice } from './device-client.mjs';
+import { open } from 'node:fs/promises';
+import { pipeline } from 'node:stream/promises';
 import { join } from 'node:path';
 import { createEngine } from '../src/services/storeEngine.ts';
 import { POS_SEED_STATE } from '../src/data/posSeedData.ts';
@@ -89,7 +94,9 @@ function view(state, user, branch) {
 }
 
 export { dataDir };
-export function createApi(directory = dataDir) {
+export function createApi(directory = dataDir, releases = installerDirectory, options = {}) {
+  let connection = options.connection;
+  let pairing = false, revoked = false;
   const preview = testStore && directory === dataDir;
   if (preview && !existsSync(join(directory, 'store.sqlite'))) {
     throw new Error('The seeded Retail POS test database is missing.');
@@ -118,9 +125,10 @@ export function createApi(directory = dataDir) {
     db.close();
     throw error;
   }
-  // Only the local installation command can issue an Owner setup link.
+  // Only local startup code can issue an Owner setup link.
+  const needsSetup = () => !db.prepare('SELECT 1 FROM store WHERE id=1').get();
   function issueOwnerLink() {
-    ensure(!db.prepare('SELECT 1 FROM store WHERE id=1').get(), 'An Owner already exists.',409);
+    ensure(needsSetup(), 'An Owner already exists.',409);
     const token = randomBytes(32).toString('hex');
     db.prepare('INSERT OR REPLACE INTO bootstrap VALUES(1,?,?)').run(digest(token), Date.now() + 30 * 60000);
     return token;
@@ -143,7 +151,10 @@ export function createApi(directory = dataDir) {
     const filename = join(directory, 'backup-' + (manual ? Date.now() : new Date().toLocaleDateString('sv-SE')) + '.sqlite');
     if (!existsSync(filename)) db.prepare('VACUUM INTO ?').run(filename);
   }
-  function execute(body, token, res) {
+  const devices = deviceRegistry(db, directory,
+    (req,res) => handle(req,res,() => res.writeHead(404).end(),true), ensure, options.network);
+
+  function execute(body, token, res, device) {
     const { action, args = [], approval } = body;
     const now = new Date().toISOString();
     for (const [id,active] of sessions) if (active.expires <= Date.now()) sessions.delete(id);
@@ -154,11 +165,13 @@ export function createApi(directory = dataDir) {
     let profiles;
     let version = row?.version ?? 0;
     let session = sessions.get(token);
+    if (session?.deviceId !== device?.id) session = undefined;
     let user = shared?.users.find(u => u.id === session?.userId && !u.archivedAt && u.status === 'Active');
 
     function accessible() {
       profiles ??= branches.list();
-      return profiles.filter(b => user.role === 'Owner' || (staffRoles.includes(user.role) && b.active && b.employeeIds.includes(user.id) && !user.pausedBranchIds?.includes(b.id)));
+      return profiles.filter(b => (!device || (device.branchId === b.id && user.role === 'Cashier')) &&
+        (user.role === 'Owner' || (staffRoles.includes(user.role) && b.active && b.employeeIds.includes(user.id) && !user.pausedBranchIds?.includes(b.id))));
     }
     function select(id) {
       branch = accessible().find(b => b.id === id);
@@ -206,6 +219,7 @@ export function createApi(directory = dataDir) {
     if (action === 'setup' || action === 'login') {
       const input = args[0];
       if (action === 'setup') {
+        ensure(!device && !pairing, 'Owner setup unavailable.',403);
         ensure(!shared, 'An Owner already exists.',409);
         const invite = db.prepare('SELECT * FROM bootstrap WHERE id=1').get();
         ensure(invite && invite.expires > Date.now() && matches(input.setupToken, invite.token),
@@ -225,6 +239,7 @@ export function createApi(directory = dataDir) {
       } else {
         ensure(shared, 'This register is awaiting setup by the store owner.',403);
         user = shared.users.find(u => u.email === String(input.email).trim().toLowerCase());
+        if (device) ensure(user?.role === 'Cashier', 'Sign in with a cashier account for this branch.',403);
         const key = user && db.prepare('SELECT password FROM credentials WHERE id=?').get(user.id);
         check('login:' + (user?.id ?? 'unknown'), () => matches(input.password, key?.password ?? dummy) && !user?.archivedAt && user?.status === 'Active');
         user.lastActive = now;
@@ -234,7 +249,7 @@ export function createApi(directory = dataDir) {
       ensure(initialBranch, 'No active branch access. Ask the Owner to assign or resume a branch.',403);
       select(initialBranch.id);
       const duration = input.remember ? 43200 : 28800;
-      session = { branchId: branch.id, userId: user.id, signedInAt: now, expires: Date.now() + duration * 1000, binding: randomUUID() };
+      session = { deviceId: device?.id, branchId: branch.id, userId: user.id, signedInAt: now, expires: Date.now() + duration * 1000, binding: randomUUID() };
       sessions.delete(token);
       const id = randomBytes(32).toString('hex');
       sessions.set(id,session);
@@ -244,6 +259,18 @@ export function createApi(directory = dataDir) {
       return response();
     }
     ensure(user && session.binding === body.binding,'Session ended. Sign in again.',401);
+    if (['listDevices','inviteDevice','renameDevice','revokeDevice','setSharing'].includes(action)) {
+      ensure(!device && user.role === 'Owner', 'Access denied.',403);
+      if (action === 'setSharing') {
+        ensure(typeof args[0] === 'boolean','Invalid sharing option.');
+        return { toggle: args[0] };
+      }
+      return { result: devices.manage(action,args[0],branches.list(),audit) };
+    }
+    if (action === 'downloadInstaller') {
+      ensure(user.role === 'Owner', 'Access denied.', 403);
+      return {};
+    }
     if (action === 'logout') {
       sessions.delete(token);
       res.setHeader('Set-Cookie','rf_session=; HttpOnly; SameSite=Strict; Path=/api; Max-Age=0');
@@ -512,40 +539,78 @@ export function createApi(directory = dataDir) {
     return response(result);
   }
 
-  async function middleware(req,res,next) {
+  async function handle(req,res,next,remote) {
     if (req.url !== '/api/pos') return next();
     res.setHeader('Content-Type','application/json');
     res.setHeader('Cache-Control','no-store');
     try {
       ensure(req.method === 'POST' && req.headers['content-type'] === 'application/json' &&
-        /^(\[::1\]|localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host) &&
+        (remote ? !req.headers.origin : /^(\[::1\]|localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host) &&
         req.headers.origin === 'http://' + req.headers.host &&
-        ['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress), 'Local register only.',403);
+        ['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)), 'Invalid register request.',403);
+      const hasCredential = remote && Boolean(req.headers.authorization);
       let raw = '';
       req.setEncoding('utf8');
       for await (const part of req) {
         raw += part;
-        ensure(raw.length <= 16_000_000,'Request too large.',413);
+        ensure(raw.length <= (remote ? hasCredential ? 1_000_000 : 512 : 16_000_000),'Request too large.',413);
       }
       const body = JSON.parse(raw);
       ensure(typeof body?.action === 'string' && Array.isArray(body.args ?? []) &&
         (body.binding === undefined || typeof body.binding === 'string'), 'Invalid register request.');
       const token = req.headers.cookie?.match(/(?:^|; )rf_session=([a-f0-9]+)/)?.[1];
+      if (remote && !hasCredential) {
+        ensure(body.action === 'activateDevice', 'Device activation required.',403);
+        return res.end(JSON.stringify(devices.activate(body.args?.[0])));
+      }
+      if (!remote && body.action === 'pairDevice') {
+        ensure(options.saveConnection && needsSetup() && (!connection || revoked) && !pairing, 'Pairing unavailable.',403);
+        pairing = true;
+        try {
+          const paired = await pairDevice(body.args?.[0]);
+          options.saveConnection(paired);
+          connection = paired;
+          revoked = false;
+          db.exec('DELETE FROM bootstrap');
+          return res.end('{}');
+        } finally { pairing = false; }
+      }
+      if (!remote && connection) {
+        const upstream = await forward(connection,body,token);
+        if (upstream.status === 410) {
+          revoked = true;
+          return res.writeHead(410).end(JSON.stringify({ error: 'Device revoked. Ask the owner for a new activation code.' }));
+        }
+        if (upstream.cookie) res.setHeader('Set-Cookie',upstream.cookie);
+        return res.writeHead(upstream.status).end(JSON.stringify(upstream.data));
+      }
+      const device = remote ? devices.authenticate(req.headers.authorization) : undefined;
       db.exec('BEGIN IMMEDIATE');
       let reply;
       try {
-        reply = execute(body,token,res);
+        reply = execute(body,token,res,device);
         db.exec('COMMIT');
       } catch (error) { db.exec('ROLLBACK'); throw error; }
+      if (reply.toggle !== undefined) reply = { result: await devices.toggle(reply.toggle) };
+      if (body.action === 'downloadInstaller') {
+        const file = await open(join(releases, installerName), 'r').catch(() => null);
+        ensure(file, 'Windows installer unavailable. Ask the register administrator to build it.', 404);
+        res.setHeader('Content-Type', 'application/octet-stream');
+        res.setHeader('Content-Disposition', 'attachment; filename="' + installerName + '"');
+        await pipeline(file.createReadStream(), res);
+        return;
+      }
       if (reply.state && !['getConsolidatedInventory','legacyHistory'].includes(body.action) && (actions.has(body.action) || body.action === 'setup')) {
         try { backup(body.action === 'backup'); }
         catch { reply.warning = 'Saved, but backup failed. Check available space.'; }
       }
       res.end(JSON.stringify(reply));
     } catch (error) {
+      if (res.destroyed || res.headersSent) return;
       res.statusCode = error.status ?? 400;
       res.end(JSON.stringify({error: error.code && /UNIQUE constraint failed: products/.test(error.message) ? 'SKU or barcode already exists. Use Add from catalog for an existing product.' : error.status || !error.code ? error.message : 'Unable to save store data.'}));
     }
   }
-  return { middleware, issueOwnerLink, close: () => db.close() };
+  const middleware = (req,res,next) => handle(req,res,next,false);
+  return { middleware, needsSetup, issueOwnerLink, close: () => { devices.stop(); db.close(); } };
 }

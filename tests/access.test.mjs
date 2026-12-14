@@ -2,7 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { installerName } from '../server/installer.mjs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:http';
@@ -22,9 +23,9 @@ test('primary menus and nested pages respect the role', () => {
   }
 });
 
-export async function fixture(t) {
+export async function fixture(t, options = {}) {
   const dir = mkdtempSync(join(tmpdir(),'retail-test-'));
-  const api = createApi(dir);
+  const api = createApi(dir, dir, {network:{port:0,host:'127.0.0.1'}, ...options});
   const http = createServer(api.middleware);
   await new Promise(resolve => http.listen(0,'127.0.0.1',resolve));
   const origin = 'http://127.0.0.1:' + http.address().port;
@@ -35,10 +36,13 @@ export async function fixture(t) {
       const res = await fetch(origin+'/api/pos', {method:'POST',headers:{
         'Content-Type':'application/json',origin,cookie
       },body:JSON.stringify({action,args,approval,binding:requestBinding,version,requestId})});
+      if (action === 'downloadInstaller' && res.ok) return res;
       const data = await res.json();
       assert.ok([expected].flat().includes(res.status), action+' returned '+res.status+' '+(data.error || ''));
       if (res.headers.has('set-cookie')) cookie = res.headers.get('set-cookie').split(';')[0];
-      if (res.ok) { binding = data.session?.binding; version = data.version; }
+      if (res.ok && (data.session || action === 'logout' || action === 'status')) {
+        binding = data.session?.binding; version = data.version;
+      }
       return data;
     };
   }
@@ -48,6 +52,88 @@ export async function fixture(t) {
 const owner = {name:'Owner',email:'owner@example.test',password:randomUUID(),pin:'341287'};
 const staff = {name:'Cashier',email:'cashier@example.test',role:'Cashier',assignedRegister:'Counter A'};
 const password = randomUUID();
+
+test('paired cashier uses one shared branch, survives restart and loses access on revocation', async t => {
+  const host = await fixture(t);
+  let connection;
+  const remote = await fixture(t,{saveConnection: value => { connection = value; }});
+  const admin = host.client(), clerk = remote.client();
+  const {session} = await admin('setup',[{...owner,setupToken:host.issueOwnerLink(),legacy:POS_SEED_STATE}]);
+  const {result:north} = await admin('saveBranch',[{name:'North',code:'N01',address:'North Road',contact:'5551234',active:true,managerId:session.userId,employeeIds:[]}]);
+  await admin('addStaffUser',[{...staff,branchIds:['main',north]},password]);
+  await admin('addStaffUser',[{...staff,email:'north@example.test',branchIds:[north]},password]);
+  const input = {name:'Counter',address:'127.0.0.1',branchId:'main'};
+  await admin('inviteDevice',[input],undefined,400);
+  await admin('setSharing',[true]);
+  const expired = await admin('inviteDevice',[input]);
+  const database = new DatabaseSync(join(host.dir,'store.sqlite'));
+  database.exec('UPDATE register_devices SET expires=0');
+  database.close();
+  await clerk('pairDevice',[expired.result.code],undefined,403);
+  const {result:{code,devices}} = await admin('inviteDevice',[input]);
+  const parts = code.split(':');
+  parts[3] = 'x'.repeat(43);
+  await clerk('pairDevice',[parts.join(':')],undefined,400);
+  await clerk('pairDevice',[code]);
+  assert.ok(connection.key);
+  const replay = await fixture(t,{saveConnection:()=>assert.fail('reused invite')});
+  await replay.client()('pairDevice',[code],undefined,403);
+  await clerk('setup',[owner],undefined,403);
+  await clerk('login',[owner],undefined,403);
+  await clerk('login',[{email:'north@example.test',password}],undefined,403);
+  const {state} = await clerk('login',[{email:staff.email,password}]);
+  assert.deepEqual(state.branchOptions.map(b=>b.id),['main']);
+  await clerk('switchBranch',[north],undefined,403);
+  await clerk('listDevices',[],undefined,403);
+  await clerk('setSharing',[false],undefined,403);
+  await clerk('downloadInstaller',[],undefined,403);
+  const product = state.products[0];
+  await clerk('openShift',[100]);
+  const {result:sale} = await clerk('completeSale',[{paymentMethod:'Cash',amountTendered:100,
+    expectedTotal:product.retailPrice, customerId:'cust-walkin',
+    items:[{productId:product.id,quantity:1,sellingType:'Retail'}]}]);
+  const updated = (await admin('status')).state;
+  assert.ok(updated.transactions.some(t=>t.id===sale.id));
+  assert.equal(updated.products.find(p=>p.id===product.id).stockKg, product.stockKg-1);
+  await clerk('addCustomer',[{name:'Shared client',phone:'123456789',email:'',address:'',type:'Walk-in',creditLimit:0}]);
+  assert.ok((await admin('status')).state.customers.some(c=>c.name==='Shared client'));
+  const restarted = (await fixture(t,{connection})).client();
+  await restarted('login',[{email:staff.email,password}]);
+  const restored = join(host.dir,'recovered');
+  execFileSync(process.execPath,['server/recover.mjs',join(host.dir,'store.sqlite'),restored],{stdio:'pipe'});
+  const copy = new DatabaseSync(join(restored,'store.sqlite'), {readOnly:true});
+  assert.equal(copy.prepare("SELECT count(*) n FROM sqlite_master WHERE name IN ('register_devices','register_sharing')").get().n,0);
+  assert.equal(copy.prepare('SELECT count(*) n FROM branches').get().n,2);
+  copy.close();
+  await admin('revokeDevice',[{id:devices[0].id}]);
+  await restarted('status',[],undefined,410);
+  await clerk('status',[],undefined,410);
+  await admin('setSharing',[false]);
+  await clerk('status',[],undefined,503);
+});
+
+test('installer download requires the active owner binding and streams only the release', async t => {
+  const {client,dir,issueOwnerLink} = await fixture(t);
+  const admin = client();
+  await admin('downloadInstaller', [], undefined, 401);
+  await admin('setup', [{...owner,setupToken:issueOwnerLink()}]);
+  await admin('downloadInstaller', [], undefined, 404);
+  writeFileSync(join(dir, installerName), 'fixture installer');
+  await admin('downloadInstaller', [], undefined, 401, 'stale');
+  for (const role of ['Cashier', 'Branch Manager']) {
+    const email = role.replace(' ', '') + '@example.test';
+    await admin('addStaffUser', [{...staff,email,role,branchIds:['main']},password]);
+    const operator = client();
+    await operator('login', [{email,password}]);
+    await operator('downloadInstaller', [], undefined, 403);
+  }
+  const file = await admin('downloadInstaller', ['store.sqlite']);
+  assert.equal(file.headers.get('cache-control'), 'no-store');
+  assert.equal(file.headers.get('content-disposition'), 'attachment; filename="' + installerName + '"');
+  assert.equal(await file.text(), 'fixture installer');
+  await admin('logout');
+  await admin('downloadInstaller', [], undefined, 401);
+});
 
 test('branch access, stock dispatch, receipt, historical sales and deactivation', async t => {
   const {client,issueOwnerLink} = await fixture(t);
